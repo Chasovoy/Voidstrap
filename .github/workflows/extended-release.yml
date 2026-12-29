@@ -1,0 +1,82 @@
+name: Extended desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example extended-1
+        required: true
+        default: extended-1
+        type: string
+      prerelease:
+        description: Mark the release as a pre-release
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extended-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish Voidstrap for Windows
+        run: dotnet publish src/Voidstrap.App/Voidstrap.csproj -c Release -r win-x64 --self-contained false -o artifacts/windows
+
+      - name: Zip the program
+        shell: pwsh
+        run: |
+          if (-not (Test-Path artifacts/windows/Voidstrap.exe)) {
+            throw "Voidstrap.exe was not published."
+          }
+          Compress-Archive -Path artifacts/windows/* -DestinationPath Voidstrap-Windows-x64.zip
+
+      - name: Create or update the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRE_RELEASE: ${{ inputs.prerelease }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^[A-Za-z0-9._+-]+$') {
+            throw "The release tag contains unsupported characters."
+          }
+          $notes = @"
+          Windows build of this personal Voidstrap fork.
+
+          Added Control: a settings score, plain-language explanations, and six presets (balanced, competitive, cinematic, laptop, quiet, repair). Presets change launcher settings only. They do not import FastFlags.
+
+          This is not an official Voidstrap release.
+          Upstream: https://github.com/KloBraticc/Voidstrap
+
+          The zip needs the .NET 10 Desktop Runtime: https://dotnet.microsoft.com/download/dotnet/10.0
+          "@
+          $existing = gh release view $env:RELEASE_TAG --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG Voidstrap-Windows-x64.zip --clobber
+          } else {
+            $args = @(
+              "release", "create", $env:RELEASE_TAG,
+              "Voidstrap-Windows-x64.zip",
+              "--title", $env:RELEASE_TAG,
+              "--notes", $notes
+            )
+            if ($env:PRE_RELEASE -eq "true") {
+              $args += "--prerelease"
+            }
+            gh @args
+          }

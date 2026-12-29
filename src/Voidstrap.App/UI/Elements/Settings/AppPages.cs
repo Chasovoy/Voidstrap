@@ -18,6 +18,7 @@ internal static class AppPages
         Sidebar(typeof(FastFlagsPage), "FastFlagSettingsNavItem", "FastFlagSettings", "FastFlags"),
         Sidebar(typeof(FastFlagEditorPage), "FastFlagEditorNavItem", "FastFlagEditor"),
         Sidebar(typeof(ModsPage), "ModsNavItem", "Mods"),
+        Sidebar(typeof(ControlCenterPage), "ControlCenterNavItem", "ControlCenter", "Control", "Advisor"),
         Sidebar(typeof(GBSEditorPage), "GlobalNavItem", "Global", "GBSEditor", "GlobalBasicSettings"),
         Sidebar(typeof(ExtensionPage), "ExtensionsNavItem", "Extensions", "Extension") with { IsAvailable = OnWindows || OnLinuxHost },
         Sidebar(typeof(DownloadsPage), "ManagerNavItem", "Manager", "Downloads") with { IsAvailable = OnWindows },

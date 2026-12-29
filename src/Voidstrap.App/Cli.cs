@@ -49,6 +49,9 @@ internal static partial class Cli
 		  settings list               List settings
 		  settings get <name>         Show one setting
 		  settings set <name> <value> Change a setting
+		  settings advise             Explain the current setup and score it
+		  settings presets            List control presets
+		  settings apply <preset>     Apply a control preset and save it
 		  uninstall                   Uninstall Voidstrap
 		""";
 
@@ -447,8 +450,16 @@ internal static partial class Cli
                     Console.WriteLine(property.Name + " = " + value);
                     return 0;
                 }
+            case "advise":
+            case "doctor":
+            case "analyze":
+                return Advise(args.Length > 1 ? args[1] : null);
+            case "presets":
+                return Presets(args.Length > 1 ? args[1] : null);
+            case "apply" when args.Length >= 2:
+                return ApplyPreset(args[1], args.Length > 2 ? args[2] : null);
             default:
-                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set");
+                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set|advise|presets|apply");
                 return 2;
         }
     }
@@ -472,6 +483,59 @@ internal static partial class Cli
     {
         Console.Error.WriteLine("Unknown setting: " + name);
         return 1;
+    }
+
+    private static int Advise(string? language)
+    {
+        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
+        Voidstrap.Control.ControlReport report = Voidstrap.Control.ControlAdvisor.Analyze(
+            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+            Environment.ProcessorCount,
+            russian
+        );
+        Console.WriteLine(Voidstrap.Control.ControlAdvisor.Format(report));
+        return report.Findings.Any(finding => finding.Level == Voidstrap.Control.ControlLevel.Risk) ? 1 : 0;
+    }
+
+    private static int Presets(string? language)
+    {
+        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
+        foreach (Voidstrap.Control.ControlPreset preset in Voidstrap.Control.ControlAdvisor.Analyze(
+            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+            Environment.ProcessorCount,
+            russian
+        ).Presets)
+        {
+            Console.WriteLine(preset.Id + " — " + preset.Title);
+            Console.WriteLine("  " + preset.Summary);
+        }
+        return 0;
+    }
+
+    private static int ApplyPreset(string presetId, string? language)
+    {
+        if (!Voidstrap.Control.ControlAdvisor.IsPreset(presetId))
+        {
+            Console.Error.WriteLine("Unknown preset: " + presetId);
+            Console.Error.WriteLine("Presets: " + string.Join(", ", Voidstrap.Control.ControlAdvisor.PresetIds));
+            return 2;
+        }
+
+        IReadOnlyList<string> changed = Voidstrap.Control.ControlCenterBridge.Apply(
+            App.Settings.Prop,
+            presetId,
+            Environment.ProcessorCount
+        );
+        App.Settings.Save();
+        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
+        Console.WriteLine(russian ? "Сохранено." : "Saved.");
+        if (changed.Count == 0)
+            Console.WriteLine(russian ? "Ничего менять не пришлось." : "Nothing needed to change.");
+        foreach (string line in changed)
+            Console.WriteLine(line);
+        return 0;
     }
 
     private static async Task<int> RunSelfAsync(bool wait, params string[] arguments)

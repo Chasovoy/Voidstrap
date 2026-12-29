@@ -1,3 +1,5 @@
+> Personal fork by [Chasovoy](https://github.com/Chasovoy/Voidstrap). This is not an official Voidstrap download. Official builds stay at [KloBraticc/Voidstrap](https://github.com/KloBraticc/Voidstrap). What this fork adds is in [FORK.md](FORK.md).
+
 <a id="readme-top"></a>
 
 > [!CAUTION]

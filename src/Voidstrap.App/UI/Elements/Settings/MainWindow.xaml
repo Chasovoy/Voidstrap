@@ -888,6 +888,7 @@
             <ui:NavigationItem Cache="True" Name="FastFlagSettingsNavItem" Content="{resources:Loc Ui_Nav_FastFlagSettings}" Icon="Settings28" Tag="FlagBadge" PageType="{x:Type pages:FastFlagsPage}" />
             <ui:NavigationItem Cache="True" Name="FastFlagEditorNavItem" Content="{resources:Loc Ui_Nav_FastFlagEditor}" Icon="Flag28" PageType="{x:Type pages:FastFlagEditorPage}" />
             <ui:NavigationItem Cache="True" Name="ModsNavItem" Content="{resources:Loc Menu_Mods_Title}" Icon="WrenchScrewdriver20" PageType="{x:Type pages:ModsPage}" />
+            <ui:NavigationItem Cache="False" Name="ControlCenterNavItem" Content="Control" Icon="Sparkle24" PageType="{x:Type pages:ControlCenterPage}" />
           </ui:NavigationBase.Items>
           <ui:NavigationBase.Footer>
             <ui:NavigationItem Cache="True" Name="ExtensionsNavItem" Content="{resources:Loc Ui_Nav_Extensions}" Icon="CubeAdd20" Visibility="{x:Static appUi:PlatformFeatureVisibility.WindowsAndLinuxIntegration}" PageType="{x:Type pages:ExtensionPage}" />

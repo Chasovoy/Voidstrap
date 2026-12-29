@@ -56,7 +56,8 @@ jobs:
 
           webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
           if not webhook_url:
-              raise SystemExit("DISCORD_WEBHOOK_URL is not configured")
+              print("DISCORD_WEBHOOK_URL is not configured; skipping")
+              raise SystemExit(0)
 
           parsed_webhook = urllib.parse.urlsplit(webhook_url)
           if (
