@@ -53,6 +53,7 @@ The current Quick controls tab can change:
 - whether the saved FastFlag manager is applied at launch;
 - foreground optimization, reduced resource use while Roblox is unfocused, and background audio ducking;
 - the process priority class (recommended choices include Normal and Above Normal; legacy High or Realtime values remain visible if already configured);
+- CPU affinity on Windows and Linux, with Automatic or the supported logical-processor counts. Limiting CPU affinity can reduce performance, so Automatic is normally recommended;
 - the Windows FPS unlocker setting, including returning it to the default behavior;
 - download concurrency, file segments, and write buffer using values accepted by the existing download configuration;
 - Voidstrap analytics and log export.
