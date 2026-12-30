@@ -27,7 +27,7 @@
 - [Релизы Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap/releases)
 - [Workflow сборки и публикации](https://github.com/Chasovoy/Voidstrap/actions/workflows/extended-release.yml)
 
-Собственный workflow пока рассчитан на **Windows x64**. Обычный push создаёт временный Actions artifact. Для публикации публичного GitHub Release сопровождающий должен вручную запустить **Extended desktop release** во вкладке Actions. Пока релиз форка не опубликован, готового бинарного файла для скачивания может не быть.
+Собственный workflow пока рассчитан на **Windows x64**. В репозитории уже опубликован предварительный релиз [extended-1](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-1) от 30 декабря 2026 года. В нём находятся `Voidstrap-Windows-x64.zip` и файл контрольной суммы `.sha256`. Эта сборка создана из коммита `4065087d969dbc40f12f020a7118d52be1029f9f`; в неё ещё не вошло новое интерактивное рабочее пространство Control, которое сейчас проходит проверку. Обычный push создаёт временный Actions artifact. Для создания или обновления публичного GitHub Release сопровождающий вручную запускает **Extended desktop release** во вкладке Actions.
 
 Пакет представляет собой ZIP с готовым `Voidstrap.exe`, лицензиями и уведомлениями о сторонних компонентах. Это **не установщик**. Текущая сборка не подписана цифровой подписью и требует [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Проверяйте ZIP по приложенному файлу SHA-256.
 
