@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        <p align="center"><img width="96" alt="Voidstrap" src="https://raw.githubusercontent.com/KloBraticc/Voidstrap/main/src/Voidstrap.App/Voidstrap.png"></p>
+        <p align="center"><img width="96" alt="Voidstrap" src="https://raw.githubusercontent.com/Chasovoy/Voidstrap/main/src/Voidstrap.App/Voidstrap.png"></p>
 
         Explain the problem first, then describe the change that would solve it. Add examples when they help clarify the idea.
   - type: checkboxes
@@ -15,7 +15,7 @@ body:
     attributes:
       label: Before you start
       options:
-        - label: I searched the [existing issues](https://github.com/KloBraticc/Voidstrap/issues) and this feature is not requested yet.
+        - label: I searched the [existing issues](https://github.com/Chasovoy/Voidstrap/issues) and this feature is not requested yet.
           required: true
         - label: This is not a cheat, exploit or anything else that breaks Roblox's rules.
           required: true
