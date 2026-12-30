@@ -25,7 +25,7 @@ See [FORK.md](FORK.md) for the full feature list, exact preset behavior, command
 
 ## Screenshots and feature status
 
-The Control Center is an interactive workspace, not just a report page. Alongside diagnostics, previewable presets, and Safe Fixes, it now includes direct controls for launcher behavior, download tuning, process priority, analytics, and logging. It also reuses Voidstrap's existing settings-profile manager and links directly to the FastFlag editor, Mods, Mod Generator, Mod Packs, Extensions, Effects, Theme Editor, and Appearance tools. See [FORK.md](FORK.md) for the exact behavior and safeguards.
+The Control Center is an interactive workspace, not just a report page. Alongside diagnostics, previewable presets, and Safe Fixes, it now includes direct controls for launcher behavior, download tuning, process priority, CPU affinity, analytics, and logging. It also reuses Voidstrap's existing settings-profile manager and links directly to the FastFlag editor, Mods, Mod Generator, Mod Packs, Extensions, Effects, Theme Editor, and Appearance tools. See [FORK.md](FORK.md) for the exact behavior and safeguards.
 
 The existing Voidstrap features remain the foundation of this fork. Their presence does not mean they were newly created by Chasovoy.
 
