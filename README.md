@@ -36,7 +36,7 @@ The existing Voidstrap features remain the foundation of this fork. Their presen
 - [Chasovoy fork Releases](https://github.com/Chasovoy/Voidstrap/releases)
 - [Extended desktop release workflow](https://github.com/Chasovoy/Voidstrap/actions/workflows/extended-release.yml)
 
-The release workflow currently targets **Windows x64**. A normal push creates a temporary Actions artifact; a maintainer must manually run **Extended desktop release** from the Actions page to create or update a public GitHub Release. Until a fork release is published, there may be no downloadable fork binary.
+The release workflow currently targets **Windows x64**. The repository already has a published pre-release: [extended-1](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-1), published on December 30, 2026. It contains `Voidstrap-Windows-x64.zip` and its `.sha256` sidecar. This build targets commit `4065087d969dbc40f12f020a7118d52be1029f9f`; it predates the newer interactive Control workspace currently under review. A normal push creates a temporary Actions artifact; a maintainer must manually run **Extended desktop release** to create or update a public GitHub Release.
 
 The published package is a ZIP containing the final `Voidstrap.exe`, license files, and third-party notices. It is **not a setup installer**. The current Windows package is unsigned and requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Verify the downloaded ZIP using the accompanying SHA-256 file.
 
