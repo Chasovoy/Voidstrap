@@ -61,6 +61,8 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         }
         catch (Exception exception)
         {
+            if (!_root.Children.Contains(_status))
+                _root.Children.Add(_status);
             _status.Text = exception.Message;
         }
     }
@@ -217,7 +219,6 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             new("Normal", _russian ? "Обычный" : "Normal"),
             new("Above Normal", _russian ? "Выше обычного" : "Above Normal"),
             new("Below Normal", _russian ? "Ниже обычного" : "Below Normal"),
-            new("Low", _russian ? "Низкий" : "Low"),
         ];
         if (!priorityChoices.Any(choice => choice.Value.Equals(currentPriority, StringComparison.OrdinalIgnoreCase)))
         {
@@ -225,7 +226,10 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 ? (_russian ? "Realtime (устаревшее значение, фактически High)" : "Realtime (legacy value, maps to High)")
                 : currentPriority.Equals("High", StringComparison.OrdinalIgnoreCase)
                     ? (_russian ? "High (агрессивный приоритет)" : "High (aggressive priority)")
-                    : currentPriority;
+                    : currentPriority.Equals("Low", StringComparison.OrdinalIgnoreCase)
+                        || currentPriority.Equals("Idle", StringComparison.OrdinalIgnoreCase)
+                        ? (_russian ? "Low / Idle (очень низкий приоритет)" : "Low / Idle (very low priority)")
+                        : currentPriority;
             priorityChoices.Add(new TextChoice(currentPriority, currentLabel));
         }
         AddTextChoice(
