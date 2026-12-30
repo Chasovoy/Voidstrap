@@ -236,6 +236,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 : "Controls CPU scheduling priority between Roblox and other apps. Higher priority does not guarantee more FPS; Normal or Above Normal is the safer everyday choice.",
             currentPriority,
             priorityChoices,
+            () => App.Settings.Prop.PriorityLimit,
             value => App.Settings.Prop.PriorityLimit = value
         );
 
@@ -270,6 +271,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                     : "Limits how many logical processors the game can use. This can reduce FPS and cause stutter. Automatic is usually best.",
                 currentCpuChoice,
                 cpuChoices,
+                () => App.Settings.Prop.SelectedCpuPriority,
                 value => App.Settings.Prop.SelectedCpuPriority = value
             );
         }
@@ -531,6 +533,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         string description,
         string current,
         IEnumerable<TextChoice> values,
+        Func<string?> read,
         Action<string> write
     )
     {
@@ -550,7 +553,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         combo.SelectionChanged += (_, _) =>
         {
             if (combo.SelectedItem is not TextChoice choice
-                || choice.Value.Equals(App.Settings.Prop.PriorityLimit, StringComparison.OrdinalIgnoreCase))
+                || choice.Value.Equals(read(), StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
