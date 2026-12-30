@@ -1,4 +1,4 @@
-namespace Voidstrap.Control;
+namespace Voidstrap.Advisor;
 
 public enum ControlLevel
 {
@@ -21,6 +21,8 @@ public sealed record ControlFinding(
 public sealed record ControlPreset(string Id, string Title, string Summary);
 
 public sealed record ControlKnob(string Key, string Value, string Help);
+
+public sealed record ControlSettingChange(string Key, string Current, string Next);
 
 public sealed record ControlReport(
     int Score,
@@ -112,7 +114,7 @@ public static class ControlAdvisor
         );
     }
 
-    public static IReadOnlyDictionary<string, string> GetPreset(string id, int processorCount)
+    public static IReadOnlyDictionary<string, string> GetPreset(string id)
     {
         if (!IsPreset(id))
         {
@@ -120,9 +122,21 @@ public static class ControlAdvisor
         }
 
         string name = id.Trim().ToLowerInvariant();
-        Dictionary<string, string> values = new(BasePreset(), StringComparer.Ordinal);
+        Dictionary<string, string> values = new(StringComparer.Ordinal);
         switch (name)
         {
+            case Balanced:
+                values["CheckForUpdates"] = "true";
+                values["NotifyUpdates"] = "true";
+                values["UseFastFlagManager"] = "true";
+                values["LaunchWithoutVoidstrap"] = "false";
+                values["OptimizeRoblox"] = "false";
+                values["PriorityLimit"] = "Normal";
+                values["SelectedCpuPriority"] = "Automatic";
+                values["MotionBlurStrengthIndex"] = "0";
+                values["FrameGenModeIndex"] = "0";
+                values["FrameGenOverlayShow"] = "false";
+                break;
             case Competitive:
                 values["OptimizeRoblox"] = "true";
                 values["PriorityLimit"] = "Above Normal";
@@ -144,7 +158,7 @@ public static class ControlAdvisor
                 break;
             case Laptop:
                 values["OptimizeRoblox"] = "false";
-                values["PriorityLimit"] = "Below Normal";
+                values["PriorityLimit"] = "Normal";
                 values["MaxConcurrentDownloads"] = "8";
                 values["MaxDownloadSegments"] = "6";
                 values["DownloadBufferKb"] = "1024";
@@ -152,6 +166,7 @@ public static class ControlAdvisor
                 values["FrameGenModeIndex"] = "0";
                 values["FrameGenOverlayShow"] = "false";
                 values["FpsUnlockerEnabled"] = "false";
+                values["ReduceMemoryOutOfFocus"] = "true";
                 break;
             case Quiet:
                 values["EnableAnalytics"] = "false";
@@ -168,11 +183,6 @@ public static class ControlAdvisor
                 values["WPFSoftwareRender"] = "false";
                 values["ShouldExportLogs"] = "true";
                 break;
-        }
-
-        if (processorCount > 0 && name == Laptop)
-        {
-            values["MaxCpuCores"] = Math.Max(1, processorCount).ToString(CultureInfo.InvariantCulture);
         }
 
         return values;
@@ -216,26 +226,6 @@ public static class ControlAdvisor
 
         return text.ToString();
     }
-
-    private static Dictionary<string, string> BasePreset() =>
-        new(StringComparer.Ordinal)
-        {
-            ["CheckForUpdates"] = "true",
-            ["NotifyUpdates"] = "true",
-            ["UseFastFlagManager"] = "true",
-            ["LaunchWithoutVoidstrap"] = "false",
-            ["PriorityLimit"] = "Normal",
-            ["SelectedCpuPriority"] = "Automatic",
-            ["MaxConcurrentDownloads"] = "20",
-            ["MaxDownloadSegments"] = "12",
-            ["DownloadBufferKb"] = "2048",
-            ["DisableCrash"] = "false",
-            ["ShouldExportLogs"] = "true",
-            ["ShouldExportConfig"] = "true",
-            ["ForceRobloxReinstall"] = "false",
-            ["WPFSoftwareRender"] = "false",
-            ["ColorBlindnessSimulate"] = "false",
-        };
 
     private static void CollectSettingFindings(
         IReadOnlyDictionary<string, string?> settings,
@@ -292,8 +282,8 @@ public static class ControlAdvisor
                     "Update checks are off",
                     "Лаунчер останется на этой сборке, даже если Roblox или сам Voidstrap изменятся.",
                     "The launcher will stay on this build even when Roblox or Voidstrap changes.",
-                    "Для обычной игры лучше включить проверку. Пресет repair тоже это делает.",
-                    "Leave checks on for normal play. The repair preset turns them on."
+                    "Включите проверку обновлений в настройках лаунчера. Профиль repair эту настройку не меняет.",
+                    "Turn update checks on in the launcher settings. The repair preset does not change this option."
                 )
             );
         }
@@ -303,16 +293,16 @@ public static class ControlAdvisor
         {
             findings.Add(
                 Finding(
-                    "priority-realtime",
-                    ControlLevel.Risk,
+                    "priority-realtime-legacy",
+                    ControlLevel.Info,
                     "Stability",
                     russian,
-                    "Приоритет Realtime опасен",
-                    "Realtime priority is unsafe",
-                    "Roblox может забрать процессор у системы. Звук, ввод и сам лаунчер начнут заикаться.",
-                    "Roblox can starve the rest of the system. Audio, input, and the launcher itself will stutter.",
-                    "Поставьте Above Normal для соревновательного режима или Normal для обычного.",
-                    "Use Above Normal for competitive play, or Normal otherwise."
+                    "Найдено старое значение Realtime",
+                    "A legacy Realtime value was found",
+                    "Текущий оптимизатор Voidstrap преобразует это значение в High. Это не настоящий режим реального времени.",
+                    "Voidstrap's current process optimizer maps this legacy value to High. It is not true real-time scheduling.",
+                    "Замените значение на High или Above Normal в настройках приоритета.",
+                    "Replace it with High or Above Normal in the priority settings."
                 )
             );
         }
@@ -627,26 +617,8 @@ public static class ControlAdvisor
                     "The next launch will download Roblox again",
                     "Флаг принудительной переустановки ещё включён.",
                     "The force-reinstall flag is still set.",
-                    "Это нормально один раз после поломки. Потом пресет balanced его снимет.",
-                    "That is fine once after a broken install. The balanced preset clears it afterwards."
-                )
-            );
-        }
-
-        if (Bool(Get(settings, "MultiAccount"), false))
-        {
-            findings.Add(
-                Finding(
-                    "multi-account",
-                    ControlLevel.Info,
-                    "Launch",
-                    russian,
-                    "Включён мультиаккаунт",
-                    "Multi-account is on",
-                    "Лаунчер будет помнить несколько сессий. Это не запуск нескольких клиентов Roblox сразу.",
-                    "The launcher will remember more than one session. This is not launching several Roblox clients at once.",
-                    "Оставьте включённым, только если реально переключаете аккаунты.",
-                    "Leave it on only if you actually switch accounts."
+                    "Это одноразовый запрос на переустановку. После успешной загрузки клиента Voidstrap сбрасывает флаг автоматически.",
+                    "This is a one-time reinstall request. Voidstrap clears the flag automatically after the client downloads successfully."
                 )
             );
         }
@@ -782,9 +754,10 @@ public static class ControlAdvisor
             ("NotifyUpdates", "Tell you when that build exists.", "Сообщать, когда такая сборка есть."),
             ("UseFastFlagManager", "Apply ClientAppSettings.json on launch.", "Подставлять ClientAppSettings.json при запуске."),
             ("LaunchWithoutVoidstrap", "Let Roblox start even if this launcher is skipped.", "Разрешить Roblox стартовать мимо этого лаунчера."),
-            ("OptimizeRoblox", "Raise Roblox to Above Normal while it is in front.", "Поднимать Roblox до Above Normal, пока он на переднем плане."),
-            ("PriorityLimit", "CPU priority cap. Realtime is not worth it.", "Потолок приоритета CPU. Realtime не стоит того."),
-            ("SelectedCpuPriority", "Automatic uses every core. A number pins the process.", "Automatic использует все ядра. Число привязывает процесс."),
+            ("OptimizeRoblox", "Enable foreground priority-boost behavior. PriorityLimit still controls the selected process priority class.", "Включать priority-boost для игры на переднем плане. PriorityLimit отдельно задаёт класс приоритета процесса."),
+            ("ReduceMemoryOutOfFocus", "Lower Roblox CPU priority and trim its working set while it is unfocused.", "Снижать приоритет CPU и рабочий набор Roblox, когда игра не в фокусе."),
+            ("PriorityLimit", "Select the process scheduling priority. Legacy Realtime values are mapped to High.", "Задать класс приоритета процесса. Старое значение Realtime преобразуется в High."),
+            ("SelectedCpuPriority", "Automatic leaves all available processors available. A number limits CPU affinity.", "Automatic оставляет все доступные процессоры. Число ограничивает набор ядер для процесса."),
             ("FpsUnlockerEnabled", "Built-in frame-cap switch. Empty means untouched.", "Штатный переключатель предела кадров. Пусто значит «не трогали»."),
             ("FrameGenModeIndex", "0 is off. Higher modes add latency.", "0 выключает. Более высокие режимы добавляют задержку."),
             ("MotionBlurStrengthIndex", "0 is off. Do not stack this with frame generation.", "0 выключает. Не складывайте это с генерацией кадров."),
@@ -799,7 +772,7 @@ public static class ControlAdvisor
             ("ForceRobloxReinstall", "Download the Roblox client again next launch.", "Скачать клиент Roblox заново в следующий запуск."),
             ("ColorBlindnessSimulate", "Preview a deficiency instead of correcting it.", "Показать нарушение вместо коррекции."),
             ("CustomFontScale", "Roblox font scale. Keep it near 1.", "Масштаб шрифта Roblox. Держите около 1."),
-            ("MultiAccount", "Remember more than one account session.", "Помнить больше одной сессии аккаунта."),
+
             ("NotificationWindowShow", "Show the small notification window.", "Показывать маленькое окно уведомлений."),
         ];
 
@@ -819,8 +792,8 @@ public static class ControlAdvisor
                 Balanced,
                 russian ? "Сбалансированный" : "Balanced",
                 russian
-                    ? "Безопасные значения запуска: обновления, флаги, приоритет Normal, обычные загрузки. FastFlags не трогает."
-                    : "Safe launch defaults: updates, flags, Normal priority, ordinary downloads. Does not edit FastFlags."
+                    ? "Включает проверку обновлений и менеджер FastFlags, отключает обход лаунчера, возвращает приоритет Normal и выключает размытие с генерацией кадров. FastFlags и параметры загрузки не меняет."
+                    : "Enables update checks and the FastFlag manager, disables launcher bypass, restores Normal priority, and turns off blur and frame generation. It leaves FastFlags and download tuning untouched."
             ),
             new(
                 Competitive,
@@ -840,8 +813,8 @@ public static class ControlAdvisor
                 Laptop,
                 russian ? "Ноутбук" : "Laptop",
                 russian
-                    ? "Ниже приоритет и меньше нагрузка на загрузку. Без размытия и генерации кадров."
-                    : "Lower priority and a lighter download. No blur and no frame generation."
+                    ? "Меньше параллельных загрузок, без размытия и генерации кадров. Снижение ресурсов включается только когда Roblox не в фокусе."
+                    : "Fewer parallel downloads, no blur or frame generation, and lower resource use only while Roblox is unfocused."
             ),
             new(
                 Quiet,

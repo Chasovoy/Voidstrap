@@ -51,7 +51,9 @@ internal static partial class Cli
 		  settings set <name> <value> Change a setting
 		  settings advise             Explain the current setup and score it
 		  settings presets            List control presets
-		  settings apply <preset>     Apply a control preset and save it
+		  settings preview <preset>   Preview the settings a preset would change
+		  settings apply <preset>     Apply a preset and save it
+		                              Repair requires --confirm
 		  uninstall                   Uninstall Voidstrap
 		""";
 
@@ -456,10 +458,16 @@ internal static partial class Cli
                 return Advise(args.Length > 1 ? args[1] : null);
             case "presets":
                 return Presets(args.Length > 1 ? args[1] : null);
+            case "preview" when args.Length >= 2:
+                return PreviewPreset(args[1], args.Skip(2).FirstOrDefault(IsLanguageArgument));
             case "apply" when args.Length >= 2:
-                return ApplyPreset(args[1], args.Length > 2 ? args[2] : null);
+                return ApplyPreset(
+                    args[1],
+                    args.Skip(2).FirstOrDefault(IsLanguageArgument),
+                    args.Skip(2).Any(argument => argument.Equals("--confirm", StringComparison.OrdinalIgnoreCase))
+                );
             default:
-                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set|advise|presets|apply");
+                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set|advise|presets|preview|apply");
                 return 2;
         }
     }
@@ -487,23 +495,23 @@ internal static partial class Cli
 
     private static int Advise(string? language)
     {
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
-        Voidstrap.Control.ControlReport report = Voidstrap.Control.ControlAdvisor.Analyze(
-            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
-            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        Voidstrap.Advisor.ControlReport report = Voidstrap.Advisor.ControlAdvisor.Analyze(
+            Voidstrap.Advisor.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Advisor.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
             Environment.ProcessorCount,
             russian
         );
-        Console.WriteLine(Voidstrap.Control.ControlAdvisor.Format(report));
-        return report.Findings.Any(finding => finding.Level == Voidstrap.Control.ControlLevel.Risk) ? 1 : 0;
+        Console.WriteLine(Voidstrap.Advisor.ControlAdvisor.Format(report));
+        return report.Findings.Any(finding => finding.Level == Voidstrap.Advisor.ControlLevel.Risk) ? 1 : 0;
     }
 
     private static int Presets(string? language)
     {
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
-        foreach (Voidstrap.Control.ControlPreset preset in Voidstrap.Control.ControlAdvisor.Analyze(
-            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
-            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        foreach (Voidstrap.Advisor.ControlPreset preset in Voidstrap.Advisor.ControlAdvisor.Analyze(
+            Voidstrap.Advisor.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Advisor.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
             Environment.ProcessorCount,
             russian
         ).Presets)
@@ -514,22 +522,66 @@ internal static partial class Cli
         return 0;
     }
 
-    private static int ApplyPreset(string presetId, string? language)
+    private static bool IsLanguageArgument(string value) =>
+        value.StartsWith("ru", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+    private static int PreviewPreset(string presetId, string? language)
     {
-        if (!Voidstrap.Control.ControlAdvisor.IsPreset(presetId))
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        if (!Voidstrap.Advisor.ControlAdvisor.IsPreset(presetId))
         {
-            Console.Error.WriteLine("Unknown preset: " + presetId);
-            Console.Error.WriteLine("Presets: " + string.Join(", ", Voidstrap.Control.ControlAdvisor.PresetIds));
+            Console.Error.WriteLine((russian ? "Неизвестный пресет: " : "Unknown preset: ") + presetId);
+            Console.Error.WriteLine(string.Join(", ", Voidstrap.Advisor.ControlAdvisor.PresetIds));
             return 2;
         }
 
-        IReadOnlyList<string> changed = Voidstrap.Control.ControlCenterBridge.Apply(
-            App.Settings.Prop,
-            presetId,
-            Environment.ProcessorCount
-        );
+        IReadOnlyList<Voidstrap.Advisor.ControlSettingChange> changes =
+            Voidstrap.Advisor.ControlCenterBridge.Preview(App.Settings.Prop, presetId);
+        if (changes.Count == 0)
+        {
+            Console.WriteLine(russian ? "Изменений нет. Пресет уже применён." : "No changes. This preset is already applied.");
+            return 0;
+        }
+
+        Console.WriteLine(russian ? "Будут изменены только эти настройки:" : "Only these settings will change:");
+        foreach (Voidstrap.Advisor.ControlSettingChange change in changes)
+            Console.WriteLine("  " + change.Key + ": " + change.Current + " → " + change.Next);
+
+        if (presetId.Equals(Voidstrap.Advisor.ControlAdvisor.Repair, StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine(
+                russian
+                    ? "ВНИМАНИЕ: следующий запуск заново загрузит Roblox и вернёт канал по умолчанию."
+                    : "NOTICE: the next launch will download Roblox again and return to the default channel."
+            );
+        }
+
+        return 0;
+    }
+
+    private static int ApplyPreset(string presetId, string? language, bool confirmed)
+    {
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        if (!Voidstrap.Advisor.ControlAdvisor.IsPreset(presetId))
+        {
+            Console.Error.WriteLine((russian ? "Неизвестный пресет: " : "Unknown preset: ") + presetId);
+            Console.Error.WriteLine("Presets: " + string.Join(", ", Voidstrap.Advisor.ControlAdvisor.PresetIds));
+            return 2;
+        }
+
+        if (presetId.Equals(Voidstrap.Advisor.ControlAdvisor.Repair, StringComparison.OrdinalIgnoreCase) && !confirmed)
+        {
+            Console.Error.WriteLine(
+                russian
+                    ? "Пресет Repair заново загрузит Roblox при следующем запуске. Сначала выполните settings preview repair, затем повторите команду с --confirm."
+                    : "The Repair preset downloads Roblox again on the next launch. Run settings preview repair, then repeat this command with --confirm."
+            );
+            return 3;
+        }
+
+        IReadOnlyList<string> changed = Voidstrap.Advisor.ControlCenterBridge.Apply(App.Settings.Prop, presetId);
         App.Settings.Save();
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
         Console.WriteLine(russian ? "Сохранено." : "Saved.");
         if (changed.Count == 0)
             Console.WriteLine(russian ? "Ничего менять не пришлось." : "Nothing needed to change.");
