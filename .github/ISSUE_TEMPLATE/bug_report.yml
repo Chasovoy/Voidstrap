@@ -17,14 +17,14 @@ body:
       options:
         - label: I searched the [existing issues](https://github.com/Chasovoy/Voidstrap/issues) and this bug is not reported yet.
           required: true
-        - label: I am using the [latest version](https://github.com/Chasovoy/Voidstrap/releases) of Voidstrap.
+        - label: I tested this against the latest fork release, or I included the exact commit/build I am using.
           required: true
   - type: input
     id: version
     attributes:
       label: Voidstrap version
       description: Find this on the About page in Voidstrap.
-      placeholder: 2.0.0.0
+      placeholder: Enter the version shown on the About page
     validations:
       required: true
   - type: dropdown
@@ -79,5 +79,5 @@ body:
     attributes:
       label: Code of Conduct
       options:
-        - label: I agree to follow the [Code of Conduct](https://github.com/KloBraticc/Voidstrap/blob/main/CODE_OF_CONDUCT.md).
+        - label: I agree to follow the [Code of Conduct](https://github.com/Chasovoy/Voidstrap/blob/main/CODE_OF_CONDUCT.md).
           required: true
