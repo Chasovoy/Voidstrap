@@ -487,23 +487,23 @@ internal static partial class Cli
 
     private static int Advise(string? language)
     {
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
-        Voidstrap.Control.ControlReport report = Voidstrap.Control.ControlAdvisor.Analyze(
-            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
-            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        Voidstrap.Advisor.ControlReport report = Voidstrap.Advisor.ControlAdvisor.Analyze(
+            Voidstrap.Advisor.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Advisor.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
             Environment.ProcessorCount,
             russian
         );
-        Console.WriteLine(Voidstrap.Control.ControlAdvisor.Format(report));
-        return report.Findings.Any(finding => finding.Level == Voidstrap.Control.ControlLevel.Risk) ? 1 : 0;
+        Console.WriteLine(Voidstrap.Advisor.ControlAdvisor.Format(report));
+        return report.Findings.Any(finding => finding.Level == Voidstrap.Advisor.ControlLevel.Risk) ? 1 : 0;
     }
 
     private static int Presets(string? language)
     {
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
-        foreach (Voidstrap.Control.ControlPreset preset in Voidstrap.Control.ControlAdvisor.Analyze(
-            Voidstrap.Control.ControlCenterBridge.ReadSettings(App.Settings.Prop),
-            Voidstrap.Control.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        foreach (Voidstrap.Advisor.ControlPreset preset in Voidstrap.Advisor.ControlAdvisor.Analyze(
+            Voidstrap.Advisor.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Advisor.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
             Environment.ProcessorCount,
             russian
         ).Presets)
@@ -516,20 +516,20 @@ internal static partial class Cli
 
     private static int ApplyPreset(string presetId, string? language)
     {
-        if (!Voidstrap.Control.ControlAdvisor.IsPreset(presetId))
+        if (!Voidstrap.Advisor.ControlAdvisor.IsPreset(presetId))
         {
             Console.Error.WriteLine("Unknown preset: " + presetId);
-            Console.Error.WriteLine("Presets: " + string.Join(", ", Voidstrap.Control.ControlAdvisor.PresetIds));
+            Console.Error.WriteLine("Presets: " + string.Join(", ", Voidstrap.Advisor.ControlAdvisor.PresetIds));
             return 2;
         }
 
-        IReadOnlyList<string> changed = Voidstrap.Control.ControlCenterBridge.Apply(
+        IReadOnlyList<string> changed = Voidstrap.Advisor.ControlCenterBridge.Apply(
             App.Settings.Prop,
             presetId,
             Environment.ProcessorCount
         );
         App.Settings.Save();
-        bool russian = Voidstrap.Control.ControlAdvisor.IsRussian(language);
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
         Console.WriteLine(russian ? "Сохранено." : "Saved.");
         if (changed.Count == 0)
             Console.WriteLine(russian ? "Ничего менять не пришлось." : "Nothing needed to change.");

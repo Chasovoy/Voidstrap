@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Voidstrap.Control;
+using Voidstrap.Advisor;
 
 namespace Voidstrap.UI.Elements.Settings.Pages;
 
@@ -132,12 +132,49 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
     {
         try
         {
+            IReadOnlyList<ControlSettingChange> changes = ControlCenterBridge.Preview(
+                App.Settings.Prop,
+                id,
+                Environment.ProcessorCount
+            );
+
+            if (changes.Count == 0)
+            {
+                _status.Text = _russian ? "Этот пресет уже применён." : "This preset is already applied.";
+                return;
+            }
+
+            string details = string.Join(
+                Environment.NewLine,
+                changes.Select(change => change.Key + ": " + change.Current + " → " + change.Next)
+            );
+            string warning = id.Equals(ControlAdvisor.Repair, StringComparison.OrdinalIgnoreCase)
+                ? (_russian
+                    ? "ВНИМАНИЕ: следующий запуск заново загрузит Roblox и вернёт канал по умолчанию."
+                    : "NOTICE: the next launch will download Roblox again and return to the default channel.")
+                    + Environment.NewLine + Environment.NewLine
+                : "";
+            string prompt = warning
+                + (_russian ? "Будут изменены только эти настройки:" : "Only these settings will change:")
+                + Environment.NewLine + Environment.NewLine
+                + details
+                + Environment.NewLine + Environment.NewLine
+                + (_russian ? "Продолжить?" : "Continue?");
+            MessageBoxResult answer = MessageBox.Show(
+                prompt,
+                _russian ? "Подтверждение пресета" : "Confirm preset",
+                MessageBoxButton.YesNo,
+                id.Equals(ControlAdvisor.Repair, StringComparison.OrdinalIgnoreCase)
+                    ? MessageBoxImage.Warning
+                    : MessageBoxImage.Question
+            );
+            if (answer != MessageBoxResult.Yes)
+                return;
+
             IReadOnlyList<string> changed = ControlCenterBridge.Apply(App.Settings.Prop, id, Environment.ProcessorCount);
             App.Settings.Save();
             Refresh();
-            _status.Text = changed.Count == 0
-                ? (_russian ? "Уже так настроено." : "Already set this way.")
-                : (_russian ? "Сохранено: " : "Saved: ") + string.Join(", ", changed);
+            _status.Text = (_russian ? "Сохранено: " : "Saved: ") + string.Join(", ", changed);
         }
         catch (Exception exception)
         {

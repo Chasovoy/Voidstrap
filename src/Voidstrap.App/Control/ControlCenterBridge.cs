@@ -1,6 +1,6 @@
 using System.Reflection;
 
-namespace Voidstrap.Control;
+namespace Voidstrap.Advisor;
 
 internal static class ControlCenterBridge
 {
@@ -78,30 +78,51 @@ internal static class ControlCenterBridge
         return snapshot;
     }
 
+    public static IReadOnlyList<ControlSettingChange> Preview(AppSettings settings, string presetId, int processorCount)
+    {
+        Dictionary<string, string?> current = ReadSettings(settings);
+        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId, processorCount);
+        List<ControlSettingChange> changes = [];
+        foreach (KeyValuePair<string, string> pair in preset)
+        {
+            string? existing = current.TryGetValue(pair.Key, out string? value) ? value : null;
+            string currentText = string.IsNullOrWhiteSpace(existing) ? "—" : existing;
+            if (!string.Equals(existing, pair.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                changes.Add(new ControlSettingChange(pair.Key, currentText, pair.Value));
+            }
+        }
+
+        return changes;
+    }
+
     public static IReadOnlyList<string> Apply(AppSettings settings, string presetId, int processorCount)
     {
         IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId, processorCount);
-        List<string> changed = [];
+        List<(PropertyInfo Property, object Value, string Description)> pending = [];
+
         foreach (KeyValuePair<string, string> pair in preset)
         {
             PropertyInfo? property = typeof(AppSettings).GetProperty(pair.Key, BindingFlags.Instance | BindingFlags.Public);
-            if (property == null || !property.CanWrite)
+            if (property == null || !property.CanWrite || property.GetIndexParameters().Length != 0)
             {
                 throw new InvalidOperationException("Setting " + pair.Key + " cannot be written.");
             }
 
             object? current = property.GetValue(settings);
             object parsed = Parse(property.PropertyType, pair.Value);
-            if (Equals(current, parsed))
+            if (!Equals(current, parsed))
             {
-                continue;
+                pending.Add((property, parsed, pair.Key + " = " + pair.Value));
             }
-
-            property.SetValue(settings, parsed);
-            changed.Add(pair.Key + " = " + pair.Value);
         }
 
-        return changed;
+        foreach ((PropertyInfo property, object value, _) in pending)
+        {
+            property.SetValue(settings, value);
+        }
+
+        return pending.Select(item => item.Description).ToArray();
     }
 
     private static object Parse(Type propertyType, string value)
