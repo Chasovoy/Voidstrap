@@ -52,6 +52,7 @@ internal static partial class Cli
 		  settings advise             Explain the current setup and score it
 		  settings presets            List control presets
 		  settings preview <preset>   Preview the settings a preset would change
+		  settings fix [--confirm]    Preview or apply safe settings fixes
 		  settings apply <preset>     Apply a preset and save it
 		                              Repair requires --confirm
 		  uninstall                   Uninstall Voidstrap
@@ -458,6 +459,11 @@ internal static partial class Cli
                 return Advise(args.Length > 1 ? args[1] : null);
             case "presets":
                 return Presets(args.Length > 1 ? args[1] : null);
+            case "fix":
+                return SafeFixes(
+                    args.Skip(1).Any(argument => argument.Equals("--confirm", StringComparison.OrdinalIgnoreCase)),
+                    args.Skip(1).FirstOrDefault(IsLanguageArgument)
+                );
             case "preview" when args.Length >= 2:
                 return PreviewPreset(args[1], args.Skip(2).FirstOrDefault(IsLanguageArgument));
             case "apply" when args.Length >= 2:
@@ -467,7 +473,7 @@ internal static partial class Cli
                     args.Skip(2).Any(argument => argument.Equals("--confirm", StringComparison.OrdinalIgnoreCase))
                 );
             default:
-                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set|advise|presets|preview|apply");
+                Console.Error.WriteLine("Usage: Voidstrap cli settings list|get|set|advise|presets|preview|fix|apply");
                 return 2;
         }
     }
@@ -525,6 +531,58 @@ internal static partial class Cli
     private static bool IsLanguageArgument(string value) =>
         value.StartsWith("ru", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+    private static int SafeFixes(bool confirmed, string? language)
+    {
+        bool russian = Voidstrap.Advisor.ControlAdvisor.IsRussian(language);
+        Voidstrap.Advisor.ControlReport report = Voidstrap.Advisor.ControlAdvisor.Analyze(
+            Voidstrap.Advisor.ControlCenterBridge.ReadSettings(App.Settings.Prop),
+            Voidstrap.Advisor.ControlCenterBridge.ReadFlags(App.FastFlags.Prop),
+            Environment.ProcessorCount,
+            russian
+        );
+        IReadOnlyList<Voidstrap.Advisor.ControlSettingChange> changes =
+            Voidstrap.Advisor.ControlCenterBridge.PreviewSafeFixes(App.Settings.Prop, report);
+
+        if (changes.Count == 0)
+        {
+            Console.WriteLine(russian ? "Безопасных изменений не требуется." : "No safe changes are needed.");
+            return 0;
+        }
+
+        Console.WriteLine(russian ? "Будут изменены только безопасные настройки:" : "Only safe settings will change:");
+        foreach (Voidstrap.Advisor.ControlSettingChange change in changes)
+            Console.WriteLine("  " + change.Key + ": " + change.Current + " → " + change.Next);
+
+        Console.WriteLine(
+            russian
+                ? "FastFlags, графика, доступность, приватность, звук и канал Roblox не изменятся."
+                : "FastFlags, graphics, accessibility, privacy, audio, and the Roblox channel will not change."
+        );
+
+        if (!confirmed)
+        {
+            Console.WriteLine(
+                russian
+                    ? "Это только предпросмотр. Для применения повторите команду с --confirm."
+                    : "This is a preview only. Repeat the command with --confirm to apply the fixes."
+            );
+            return 0;
+        }
+
+        IReadOnlyList<string> changed = Voidstrap.Advisor.ControlCenterBridge.ApplySafeFixes(App.Settings.Prop, report);
+        if (changed.Count == 0)
+        {
+            Console.WriteLine(russian ? "Настройки уже исправлены." : "The settings are already fixed.");
+            return 0;
+        }
+
+        App.Settings.Save();
+        Console.WriteLine(russian ? "Исправлено:" : "Fixed:");
+        foreach (string line in changed)
+            Console.WriteLine("  " + line);
+        return 0;
+    }
 
     private static int PreviewPreset(string presetId, string? language)
     {
