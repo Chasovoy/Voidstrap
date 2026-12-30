@@ -37,9 +37,7 @@ Workflow **Extended desktop release** запускается вручную из
 1. Откройте Actions и выберите **Extended desktop release**.
 2. Запустите workflow. По умолчанию используется тег `extended-1` и статус prerelease.
 3. Скачайте `Voidstrap-Windows-x64.zip` и файл `Voidstrap-Windows-x64.zip.sha256` из Releases.
-4. Проверьте архив: `(Get-FileHash .\\Voidstrap-Windows-x64.zip -Algorithm SHA256).Hash` должен совпасть с хешем в файле `.sha256`.
-
-Сборки этого форка не подписываются цифровым сертификатом. Скачивайте их только из Releases данного репозитория и проверяйте контрольную сумму.
+4. Проверьте архив в PowerShell: `$actual = (Get-FileHash .\\Voidstrap-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant(); $expected = (Get-Content .\\Voidstrap-Windows-x64.zip.sha256).Split(' ')[0]; $actual -eq $expected` должно вернуть `True`.
 
 Для запуска требуется [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Установщик не публикуется: workflow выпускает проверенный ZIP с итоговым `Voidstrap.exe`, лицензиями и уведомлениями о сторонних компонентах.
 
