@@ -226,8 +226,8 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 ? (_russian ? "Realtime (устаревшее значение, фактически High)" : "Realtime (legacy value, maps to High)")
                 : currentPriority.Equals("High", StringComparison.OrdinalIgnoreCase)
                     ? (_russian ? "High (агрессивный приоритет)" : "High (aggressive priority)")
-                    : currentPriority.Equals("Low", StringComparison.OrdinalIgnoreCase)
-                        || currentPriority.Equals("Idle", StringComparison.OrdinalIgnoreCase)
+                    : (currentPriority.Equals("Low", StringComparison.OrdinalIgnoreCase)
+                        || currentPriority.Equals("Idle", StringComparison.OrdinalIgnoreCase))
                         ? (_russian ? "Low / Idle (очень низкий приоритет)" : "Low / Idle (very low priority)")
                         : currentPriority;
             priorityChoices.Add(new TextChoice(currentPriority, currentLabel));
