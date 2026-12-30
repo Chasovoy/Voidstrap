@@ -84,9 +84,6 @@ public static class ControlAdvisor
                 case "bypass-launcher":
                     fixes["LaunchWithoutVoidstrap"] = "false";
                     break;
-                case "flags-disabled":
-                    fixes["UseFastFlagManager"] = "true";
-                    break;
                 case "priority-realtime-legacy":
                 case "priority-high":
                     fixes["PriorityLimit"] = "Above Normal";
