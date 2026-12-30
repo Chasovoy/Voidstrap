@@ -72,6 +72,41 @@ public static class ControlAdvisor
     public static bool IsPreset(string? id) =>
         id != null && PresetIds.Any(preset => preset.Equals(id.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    public static IReadOnlyDictionary<string, string> GetSafeFixes(ControlReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        Dictionary<string, string> fixes = new(StringComparer.Ordinal);
+
+        foreach (ControlFinding finding in report.Findings)
+        {
+            switch (finding.Id)
+            {
+                case "bypass-launcher":
+                    fixes["LaunchWithoutVoidstrap"] = "false";
+                    break;
+                case "priority-realtime-legacy":
+                case "priority-high":
+                    fixes["PriorityLimit"] = "Above Normal";
+                    break;
+                case "cpu-pinned":
+                case "cpu-over":
+                    fixes["SelectedCpuPriority"] = "Automatic";
+                    break;
+                case "downloads-hot":
+                    fixes["MaxConcurrentDownloads"] = "20";
+                    break;
+                case "segments-hot":
+                    fixes["MaxDownloadSegments"] = "12";
+                    break;
+                case "buffer-tiny":
+                    fixes["DownloadBufferKb"] = "2048";
+                    break;
+            }
+        }
+
+        return fixes;
+    }
+
     public static ControlReport Analyze(
         IReadOnlyDictionary<string, string?> settings,
         IReadOnlyDictionary<string, string?> flags,

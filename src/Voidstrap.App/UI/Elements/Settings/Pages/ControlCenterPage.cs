@@ -42,9 +42,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         {
             _russian = ControlAdvisor.IsRussian(null);
             Title = _russian ? "Контроль" : "Control";
-            Dictionary<string, string?> settings = ControlCenterBridge.ReadSettings(App.Settings.Prop);
-            Dictionary<string, string?> flags = ControlCenterBridge.ReadFlags(App.FastFlags.Prop);
-            ControlReport report = ControlAdvisor.Analyze(settings, flags, Environment.ProcessorCount, _russian);
+            ControlReport report = CreateReport();
             _report = ControlAdvisor.Format(report);
             Build(report);
             _status.Text = "";
@@ -53,6 +51,13 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         {
             _status.Text = exception.Message;
         }
+    }
+
+    private ControlReport CreateReport()
+    {
+        Dictionary<string, string?> settings = ControlCenterBridge.ReadSettings(App.Settings.Prop);
+        Dictionary<string, string?> flags = ControlCenterBridge.ReadFlags(App.FastFlags.Prop);
+        return ControlAdvisor.Analyze(settings, flags, Environment.ProcessorCount, _russian);
     }
 
     private void Build(ControlReport report)
@@ -68,6 +73,14 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         StackPanel actions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         actions.Children.Add(MakeButton(_russian ? "Обновить разбор" : "Refresh", (_, _) => Refresh()));
         actions.Children.Add(MakeButton(_russian ? "Копировать отчёт" : "Copy report", (_, _) => CopyReport()));
+        int safeFixCount = ControlAdvisor.GetSafeFixes(report).Count;
+        if (safeFixCount > 0)
+        {
+            string fixLabel = _russian
+                ? "Исправить безопасные проблемы (" + safeFixCount.ToString(CultureInfo.InvariantCulture) + ")"
+                : "Apply safe fixes (" + safeFixCount.ToString(CultureInfo.InvariantCulture) + ")";
+            actions.Children.Add(MakeButton(fixLabel, (_, _) => ApplySafeFixes()));
+        }
         _root.Children.Add(actions);
 
         _presets.Children.Clear();
@@ -126,6 +139,64 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
 
         _root.Children.Add(_knobs);
         _root.Children.Add(_status);
+    }
+
+    private void ApplySafeFixes()
+    {
+        try
+        {
+            _russian = ControlAdvisor.IsRussian(null);
+            ControlReport report = CreateReport();
+            IReadOnlyList<ControlSettingChange> changes = ControlCenterBridge.PreviewSafeFixes(
+                App.Settings.Prop,
+                report
+            );
+            if (changes.Count == 0)
+            {
+                _status.Text = _russian ? "Безопасных изменений не требуется." : "No safe changes are needed.";
+                return;
+            }
+
+            string details = string.Join(
+                Environment.NewLine,
+                changes.Select(change => change.Key + ": " + change.Current + " → " + change.Next)
+            );
+            string prompt = (_russian
+                ? "Будут исправлены только безопасные настройки запуска и производительности:"
+                : "Only safe launch and performance settings will be adjusted:")
+                + Environment.NewLine + Environment.NewLine
+                + details
+                + Environment.NewLine + Environment.NewLine
+                + (_russian
+                    ? "FastFlags, графика, доступность, приватность, звук и канал Roblox не изменятся."
+                    : "FastFlags, graphics, accessibility, privacy, audio, and the Roblox channel will not change.")
+                + Environment.NewLine + Environment.NewLine
+                + (_russian ? "Применить исправления?" : "Apply these fixes?");
+
+            MessageBoxResult answer = MessageBox.Show(
+                prompt,
+                _russian ? "Безопасные исправления" : "Safe fixes",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question
+            );
+            if (answer != MessageBoxResult.Yes)
+                return;
+
+            IReadOnlyList<string> changed = ControlCenterBridge.ApplySafeFixes(App.Settings.Prop, report);
+            if (changed.Count == 0)
+            {
+                _status.Text = _russian ? "Настройки уже исправлены." : "The settings are already fixed.";
+                return;
+            }
+
+            App.Settings.Save();
+            Refresh();
+            _status.Text = (_russian ? "Исправлено: " : "Fixed: ") + string.Join(", ", changed);
+        }
+        catch (Exception exception)
+        {
+            _status.Text = exception.Message;
+        }
     }
 
     private void ApplyPreset(string id)

@@ -24,9 +24,13 @@ Voidstrap cli settings preview balanced
 Voidstrap cli settings apply balanced
 Voidstrap cli settings preview repair
 Voidstrap cli settings apply repair --confirm
+Voidstrap cli settings fix
+Voidstrap cli settings fix --confirm
 ```
 
 Команда `preview` ничего не меняет. Команда `apply` сохраняет выбранные значения. Для `repair` обязательно явное подтверждение `--confirm`, потому что следующий запуск заново загрузит Roblox.
+
+Команда `settings fix` сначала только показывает безопасные исправления. Для применения повторите её с `--confirm`. Она не изменяет FastFlags, графические и accessibility-настройки, приватность, звук или канал Roblox.
 
 Язык отчёта выбирается автоматически по языку Windows. Для CLI можно передать `ru` или `en` после команды, например `settings advise en`.
 

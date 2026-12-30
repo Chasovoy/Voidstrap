@@ -76,12 +76,20 @@ internal static class ControlCenterBridge
         return snapshot;
     }
 
-    public static IReadOnlyList<ControlSettingChange> Preview(AppSettings settings, string presetId)
+    public static IReadOnlyList<ControlSettingChange> Preview(AppSettings settings, string presetId) =>
+        Preview(settings, ControlAdvisor.GetPreset(presetId));
+
+    public static IReadOnlyList<ControlSettingChange> PreviewSafeFixes(AppSettings settings, ControlReport report) =>
+        Preview(settings, ControlAdvisor.GetSafeFixes(report));
+
+    private static IReadOnlyList<ControlSettingChange> Preview(
+        AppSettings settings,
+        IReadOnlyDictionary<string, string> values
+    )
     {
         Dictionary<string, string?> current = ReadSettings(settings);
-        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId);
         List<ControlSettingChange> changes = [];
-        foreach (KeyValuePair<string, string> pair in preset)
+        foreach (KeyValuePair<string, string> pair in values)
         {
             string? existing = current.TryGetValue(pair.Key, out string? value) ? value : null;
             string currentText = string.IsNullOrWhiteSpace(existing) ? "—" : existing;
@@ -94,12 +102,17 @@ internal static class ControlCenterBridge
         return changes;
     }
 
-    public static IReadOnlyList<string> Apply(AppSettings settings, string presetId)
+    public static IReadOnlyList<string> Apply(AppSettings settings, string presetId) =>
+        Apply(settings, ControlAdvisor.GetPreset(presetId));
+
+    public static IReadOnlyList<string> ApplySafeFixes(AppSettings settings, ControlReport report) =>
+        Apply(settings, ControlAdvisor.GetSafeFixes(report));
+
+    private static IReadOnlyList<string> Apply(AppSettings settings, IReadOnlyDictionary<string, string> values)
     {
-        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId);
         List<(PropertyInfo Property, object Value, string Description)> pending = [];
 
-        foreach (KeyValuePair<string, string> pair in preset)
+        foreach (KeyValuePair<string, string> pair in values)
         {
             PropertyInfo? property = typeof(AppSettings).GetProperty(pair.Key, BindingFlags.Instance | BindingFlags.Public);
             if (property == null || !property.CanWrite || property.GetIndexParameters().Length != 0)
