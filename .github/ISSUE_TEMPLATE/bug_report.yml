@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        <p align="center"><img width="96" alt="Voidstrap" src="https://raw.githubusercontent.com/KloBraticc/Voidstrap/main/src/Voidstrap.App/Voidstrap.png"></p>
+        <p align="center"><img width="96" alt="Voidstrap" src="https://raw.githubusercontent.com/Chasovoy/Voidstrap/main/src/Voidstrap.App/Voidstrap.png"></p>
 
         Share what happened, what you expected, and how to reproduce it. Remove private information from logs before sharing.
   - type: checkboxes
@@ -15,9 +15,9 @@ body:
     attributes:
       label: Before you start
       options:
-        - label: I searched the [existing issues](https://github.com/KloBraticc/Voidstrap/issues) and this bug is not reported yet.
+        - label: I searched the [existing issues](https://github.com/Chasovoy/Voidstrap/issues) and this bug is not reported yet.
           required: true
-        - label: I am using the [latest version](https://github.com/KloBraticc/Voidstrap/releases/latest) of Voidstrap.
+        - label: I am using the [latest version](https://github.com/Chasovoy/Voidstrap/releases) of Voidstrap.
           required: true
   - type: input
     id: version
