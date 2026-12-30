@@ -89,6 +89,8 @@ jobs:
           This build uses the .NET 10 Desktop Runtime:
           https://dotnet.microsoft.com/download/dotnet/10.0
 
+          This fork's executable is not digitally signed. Obtain it only from this GitHub Release page.
+
           Review the included license and third-party notices before redistributing.
           "@
           Set-Content -LiteralPath (Join-Path $stage "README-RELEASE.txt") -Value $readme -Encoding utf8
@@ -127,6 +129,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TARGET_SHA: ${{ github.sha }}
           PRE_RELEASE: ${{ inputs.prerelease }}
           RELEASE_SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
@@ -159,6 +162,7 @@ jobs:
           else {
             $ghArgs = @(
               "release", "create", $env:RELEASE_TAG,
+              "--target", $env:RELEASE_TARGET_SHA,
               "Voidstrap-Windows-x64.zip",
               "Voidstrap-Windows-x64.zip.sha256",
               "--title", $env:RELEASE_TAG,
