@@ -1,126 +1,100 @@
-# Contributing to Voidstrap
+# Contributing to the Chasovoy Voidstrap fork
 
-Thank you for contributing to Voidstrap. You can help by reporting a reproducible bug, improving a translation, correcting documentation, or submitting code. This guide explains what to include and how changes are reviewed.
+Thank you for considering a contribution. This repository is an independent, unofficial fork of [KloBraticc/Voidstrap](https://github.com/KloBraticc/Voidstrap). It contains upstream code as well as fork-specific changes. Please make it clear which part your report or contribution concerns.
 
-By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+## Where to report a problem
 
-## Reporting a bug
+- **Fork-specific features** such as Control Center, presets, Safe Fixes, CLI additions, and the Windows fork release workflow: open an issue in [this repository](https://github.com/Chasovoy/Voidstrap/issues).
+- **A problem that also occurs in an unmodified upstream build:** check [upstream issues](https://github.com/KloBraticc/Voidstrap/issues) and report it there when appropriate.
+- **Questions about inherited Voidstrap features:** the [upstream documentation](https://wiki.voidstrapp.pages.dev/) and [upstream Discord](https://discord.gg/5tJBqBH8ck) may be useful. Do not assume upstream maintainers support this fork.
 
-1. Search the [existing issues](https://github.com/KloBraticc/Voidstrap/issues), including closed reports, for the same problem. If a matching report is open, add useful reproduction details there.
-2. Check whether the problem still occurs in the [latest release](https://github.com/KloBraticc/Voidstrap/releases/latest).
-3. Choose **Bug report** from the [issue forms](https://github.com/KloBraticc/Voidstrap/issues/new/choose).
-4. Include your Voidstrap version, operating system, steps to reproduce the problem, expected result, and actual result. Describe one problem per report.
-5. Attach a relevant log, screenshot, or recording when available. Remove passwords, login cookies, access tokens, private server links, and other private information first.
+Before opening an issue, search the existing reports in the repository you intend to contact. For a bug, include the fork commit or release, operating system, steps to reproduce, expected behavior, actual behavior, and relevant logs. Remove passwords, cookies, access tokens, private server links, and other private information before sharing logs. Screenshots and logs are helpful but are not mandatory.
 
-Voidstrap supports Windows, Linux, macOS, and Android. For Linux, include your distribution, package format, desktop session, and Roblox runtime when relevant. For macOS, include your macOS version and whether the Mac uses Intel or Apple silicon. For Android, include the app flavor (`play` or `direct`) and whether you use Shizuku, ADB, or root.
+Use the repository's issue forms:
+- [Bug report](https://github.com/Chasovoy/Voidstrap/issues/new?template=bug_report.yml)
+- [Feature request](https://github.com/Chasovoy/Voidstrap/issues/new?template=feature_request.yml)
 
-Windows logs normally live in `%LOCALAPPDATA%\Voidstrap\Logs`. Use the app's log-folder shortcut when available, especially if you chose a different installation folder. If you cannot obtain a log, explain that in the report; do not post credentials to make a report more complete.
+A feature request starts a discussion; it is not a promise of implementation. Requests to cheat, exploit Roblox, steal accounts, or bypass Roblox security are out of scope.
 
-For setup questions or help using a feature, ask in the [Voidstrap Discord server](https://discord.gg/5tJBqBH8ck). Security reports use the private process below.
+## Reporting a security issue
 
-## Suggesting a feature
-
-Choose **Feature request** from the [issue forms](https://github.com/KloBraticc/Voidstrap/issues/new/choose). Explain the problem, who it affects, the behavior you want, and any workarounds you have tried. Screenshots or a short example can help.
-
-Voidstrap does not accept features intended for cheating, exploitation, account theft, or bypassing Roblox's security. A feature request starts a discussion; it is not a promise that the feature will be implemented.
-
-## Reporting a security problem
-
-Do not open a public issue for security problems. Follow the [security policy](SECURITY.md) to report them privately through GitHub or Discord.
+Do not publish vulnerabilities in public issues, pull requests, or chat. Follow [SECURITY.md](SECURITY.md) and use the private reporting route described there.
 
 ## Contributing code
 
-### Using AI tools
+### Before making a change
 
-AI is allowed here and always will be, including for new contributors. Get familiar with the codebase before changing things. Use AI to help you learn and work, then read the whole diff, understand it, and test it before sending it. You're responsible for your changes and should be able to explain what they do and why.
+1. Check whether the behavior belongs to upstream Voidstrap or to this fork.
+2. Read the related source and existing documentation before designing a new mechanism.
+3. Keep the change narrowly scoped. Prefer extending existing settings, mod, script, and platform abstractions over adding a parallel subsystem.
+4. Avoid claiming performance improvements unless they can be measured and reproduced.
+5. Do not silently overwrite user settings, saved FastFlags, scripts, or mods.
 
-The same review and checks apply to everyone. Read [AGENTS.md](AGENTS.md) for more on this. [CLAUDE.md](CLAUDE.md) links to that same file.
+### Development setup
 
-### Setting up
+Clone this repository with its submodules:
 
-Follow the [Building](README.md#building) section of the README to install the requirements and build the apps.
+```powershell
+git clone --recurse-submodules https://github.com/Chasovoy/Voidstrap.git
+cd Voidstrap
+```
 
-Clone with submodules, or run `git submodule update --init --recursive` in an existing checkout. The shared desktop application lives in `src/Voidstrap.App`; `src/Voidstrap.Cross` compiles it for Linux and macOS. Platform projects live under `src/Voidstrap.Platform.*` and `src/Voidstrap.Desktop.*`. The Android application is in `android`, and native libraries are in `native`.
+For an existing checkout:
 
-### Workflow
+```powershell
+git submodule update --init --recursive
+```
 
-1. Fork the repository and create a branch from `main`.
-2. Make your change. Keep each pull request focused on one fix or feature.
-3. Check that it builds cleanly with the commands below.
-4. Open a pull request against `main` that explains what changed, why, and how you tested it. Add screenshots for UI changes.
+Install the .NET 11 SDK (11.0.100 or later), Rust with the appropriate target, Visual Studio C++ Build Tools, and the Windows SDK for Windows desktop builds. Follow the [upstream platform build guide](https://github.com/KloBraticc/Voidstrap#building) for inherited native dependencies and other platforms. Keep in mind that the fork's own published release workflow currently targets Windows x64.
 
-Use the pull request template to explain the problem, resulting behavior, and checks you actually ran. Link the issue when one exists. Mark unfinished work as a draft, and describe any platform or hardware you could not test.
+### Checks
 
-Workflows run according to the changed paths. Desktop changes normally run **Desktop validation**; Android changes run **Android validation**. Documentation-only changes may not need an application build. All applicable checks must pass before a maintainer merges the pull request.
-
-Reviewers may request changes or ask for reproduction details. Keep follow-up commits focused, respond to the feedback, and avoid repeatedly tagging maintainers. The repository bot does not approve or merge pull requests.
-
-### Checking your change
-
-Run the checks relevant to the files you changed. A successful build on one operating system does not establish that the feature works on every platform.
-
-Windows desktop application, from the repository root:
+For Windows desktop code, run from the repository root:
 
 ```powershell
 dotnet build Voidstrap.sln -c Debug -warnaserror
 ```
 
-Linux or macOS shared desktop application, from the repository root:
+For the shared Linux/macOS desktop project:
 
 ```bash
 dotnet build src/Voidstrap.Cross/Voidstrap.Cross.csproj -c Debug -warnaserror
 ```
 
-The full solution requires Windows. Follow the [platform build instructions](README.md#building) for native toolchains, runtime dependencies, and packaging.
-
-Android app, from the `android` folder (on Windows, use `.\gradlew.bat`):
+For Android changes, run from the `android` directory (use `.\\gradlew.bat` on Windows):
 
 ```bash
 ./gradlew assemble lintPlayRelease lintDirectRelease
 ```
 
-For native archive changes, also run the affected Cargo tests. On Windows, use the MSVC target:
+For native archive changes, run the relevant Cargo tests as described in the upstream contributing guide. A successful build on one operating system does not prove that a feature works on every platform. State clearly which platforms and configurations you tested.
 
-```powershell
-cargo test --manifest-path native/voidpkg/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir "$env:TEMP\VoidstrapTests\voidpkg"
-```
+### Pull requests
 
-On Linux, omit the Windows target and place `--target-dir` outside the checkout.
+1. Create a branch from `main`.
+2. Keep each pull request focused on one coherent change.
+3. Explain the problem, the user-visible behavior, and any migration or compatibility impact.
+4. Include before/after screenshots for UI changes.
+5. List the checks you actually ran and any platform you could not test.
+6. Do not include generated output, secrets, personal configuration, or local build artifacts.
 
-### Code style
+Reviewers may request changes or additional reproduction details. Do not state that a workflow passed until its result is visible in GitHub Actions.
 
-* Match the style of the code around your change.
-* Do not add code comments. Use clear names instead to keep the code clean, and please keep profanity out.
-* The build must have zero warnings. Fix warnings instead of suppressing them.
-* Put text that users see in `src/Voidstrap.App/Resources/Strings.resx` instead of hardcoding it. Do not use dashes in UI text or log messages to prevent them from looking ugly. Dashes may be used when necessary or when there is no better alternative.
-* Use named methods for event handlers and unsubscribe them when the object is cleaned up. Stop and dispose timers the same way.
-* Reuse a single static `HttpClient`, pass a `CancellationToken` to background loops, and use `await Task.Delay` instead of `Thread.Sleep`.
-* Use `[LibraryImport]` for native calls, not `[DllImport]`.
-* Put shared behavior in the shared application code. A new desktop feature must work on Linux or be hidden there with the platform visibility helpers.
-* Keep secrets, generated build output, temporary projects, and personal configuration out of commits.
+## Code and UI guidelines
 
-### Android changes
+- Follow the style of the surrounding code and keep the build free of warnings.
+- Put user-visible desktop text in the shared `Strings.resx` resources and their shipped translations. Use the application's localization binding.
+- Keep settings changes explicit and previewable when they can alter a user's launch behavior or saved configuration.
+- Validate a complete change set before mutating settings. Do not leave partially applied configuration after a parsing or validation error.
+- Avoid automatic changes to FastFlags, graphics, accessibility, audio, privacy, scripts, or mods unless the user has clearly selected the action and can inspect what it will do.
+- Explain destructive or disruptive actions before confirmation.
+- Prefer official APIs and existing project abstractions. Do not add code that circumvents Roblox security or platform restrictions.
+- When changing script or mod behavior, preserve user data and respect the licenses of bundled and downloaded content.
 
-* Request only the permissions a feature needs.
-* Do not obfuscate code, load code at runtime, or run encoded shell commands.
-* Keep matchmaker and Roblox login code out of the `play` flavor. CI fails the build if it finds them there.
+## AI-assisted contributions
 
-## Translations
-
-The English source strings are in `src/Voidstrap.App/Resources/Strings.resx`. Translations are in the matching `Strings.<language>.resx` files beside it. Keep placeholders, line breaks, and file-filter patterns intact. Do not replace an existing translation with an empty value.
-
-When adding visible desktop text, add the resource property and all shipped translations in the same change. Use the localization binding so the text changes when the user switches languages. Maintainers synchronize accepted language changes with Crowdin.
-
-## Repository automation
-
-The **Community triage** workflow adds platform labels to issue forms and labels pull requests by the files they change. It uses repository metadata; it does not run code from a pull request.
-
-For a recognized bug or feature form with empty required sections, it posts one specific request for details. Later edits update that same comment. When those details are supplied, it resolves the request and removes the information label it added. Logs and screenshots remain optional. Freeform reports are left for human review.
-
-The bot does not post welcome messages, repeatedly remind people, close inactive issues, assign reviewers, approve changes, or merge pull requests. It also skips closed or locked reports. Maintainers can add `automation: off` to exclude an issue or pull request. Platform labels are managed automatically; unrelated labels and human comments are preserved.
-
-To inspect its decisions without changing an issue, maintainers can run **Community triage** from the repository's **Actions** tab and enter an issue or pull request number. Manual runs only produce a dry-run summary in the workflow log.
+AI tools may be used as development aids. Contributors remain responsible for understanding the diff, verifying claims, reviewing generated code, and running the relevant tests. AI-generated code is subject to the same quality and security requirements as any other contribution.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [GNU General Public License 3.0](LICENSE).
+By contributing to this fork, you agree that your contributions to the project are distributed under the [GNU General Public License version 3](LICENSE), subject to the applicable licenses and notices for inherited and third-party components.
