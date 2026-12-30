@@ -25,7 +25,7 @@ The Control Center currently has English and Russian text in its implementation.
 
 ## 2. Control Center
 
-The Control page reads the launcher's current settings and saved FastFlags, then analyzes them together with the number of logical processors reported by the operating system. It displays a score, a summary, findings, suggested actions, and the available presets.
+The Control page reads the launcher's current settings and saved FastFlags, then analyzes them together with the number of logical processors reported by the operating system. It is organized as an interactive workspace with three areas: **Overview**, **Quick controls**, and **Customization & tools**. Overview shows the report, findings, and built-in presets. Quick controls exposes real launcher settings. Customization & tools reuses the existing settings-profile manager and opens the existing FastFlag, mod, extension, effects, theme, and appearance tools.
 
 The report is advisory. A finding is not proof that a setting is the cause of a performance or stability problem. Hardware, Roblox updates, game-specific behavior, drivers, and network conditions can change the result.
 
@@ -45,6 +45,25 @@ The current analyzer contains checks for:
 - selected FastFlags that may conflict with other settings or with each other.
 
 The analyzer does not benchmark the device, change GPU drivers, guarantee higher FPS, or infer a Roblox server's performance.
+
+### Interactive quick controls
+
+The current Quick controls tab can change:
+
+- whether the saved FastFlag manager is applied at launch;
+- foreground optimization, reduced resource use while Roblox is unfocused, and background audio ducking;
+- the process priority class (recommended choices include Normal and Above Normal; legacy High or Realtime values remain visible if already configured);
+- the Windows FPS unlocker setting, including returning it to the default behavior;
+- download concurrency, file segments, and write buffer using values accepted by the existing download configuration;
+- Voidstrap analytics and log export.
+
+Changes are saved through the application's existing settings mechanism. Turning the FastFlag manager on asks for confirmation because saved `ClientAppSettings.json` values can become active again. Download controls affect launcher updates and downloads, not in-game frame rate. Process priority is not an FPS guarantee.
+
+### Existing profile and customization tools
+
+The Customization & tools tab embeds Voidstrap's existing Settings Profiles control. A saved settings profile contains an application-settings snapshot and the saved FastFlags. Applying one replaces the current settings and FastFlags and restarts the application; review a profile before applying it. This is an inherited full-settings profile mechanism, not a selective preset editor or a rollback history.
+
+The page also links to inherited Voidstrap tools: FastFlag editor/settings, Mods, Mod Generator, Mod Packs, Extensions, Effects, Theme Editor, and Appearance. The buttons are navigation shortcuts to those existing pages; they do not represent new fork-specific mod or script engines.
 
 ## 3. Presets
 
@@ -124,7 +143,7 @@ The command-line language defaults to the current UI culture and can be overridd
 - Repair is intentionally disruptive because it requests a fresh Roblox download.
 - The Control Center is not an anti-cheat bypass, exploit, or Roblox security circumvention tool.
 
-For important configurations, keep your own backup. The current Control Center does not provide a complete configuration history or a universal undo button.
+For important configurations, keep your own backup. The inherited Settings Profiles mechanism can preserve and restore a full settings/FastFlags snapshot, but the Control Center does not yet provide a per-setting change history, automatic rollback of arbitrary actions, or a selective undo button.
 
 ## 7. Build and release
 
@@ -178,11 +197,11 @@ The result should be `True`.
 The following are not claimed as finished features:
 
 - full localization through the shared Voidstrap `.resx` system;
-- interactive per-setting controls and editable custom profiles;
+- user-defined selective presets that capture only chosen settings, rather than full application-settings/FastFlags snapshots;
 - hardware-aware recommendations based on CPU, GPU, and RAM;
-- deeper FastFlag editing, conflict resolution, and profile import/export;
-- integrated mod and script discovery, management, and compatibility checks;
-- full configuration snapshots, rollback, and change history;
+- a fork-specific FastFlag profile layer with richer comparison, conflict explanations, and selective import/export beyond the existing editor;
+- a unified, compatibility-aware workspace over the inherited Mods, Mod Packs, Extensions, Mod Generator, and Rojo Studio scripting integrations;
+- per-setting change history and selective rollback beyond the inherited full Settings Profiles mechanism;
 - a public release workflow for Linux, macOS, or Android.
 
 These are possible development areas, not promises that every requested feature will be implemented. Any future mod or script functionality must respect the upstream architecture, Roblox rules, operating-system security, and the licenses of the relevant components.
