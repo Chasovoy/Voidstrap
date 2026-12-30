@@ -114,7 +114,7 @@ public static class ControlAdvisor
         );
     }
 
-    public static IReadOnlyDictionary<string, string> GetPreset(string id, int processorCount)
+    public static IReadOnlyDictionary<string, string> GetPreset(string id)
     {
         if (!IsPreset(id))
         {
@@ -623,24 +623,6 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "MultiAccount"), false))
-        {
-            findings.Add(
-                Finding(
-                    "multi-account",
-                    ControlLevel.Info,
-                    "Launch",
-                    russian,
-                    "Включён мультиаккаунт",
-                    "Multi-account is on",
-                    "Лаунчер будет помнить несколько сессий. Это не запуск нескольких клиентов Roblox сразу.",
-                    "The launcher will remember more than one session. This is not launching several Roblox clients at once.",
-                    "Оставьте включённым, только если реально переключаете аккаунты.",
-                    "Leave it on only if you actually switch accounts."
-                )
-            );
-        }
-
         if (
             !Bool(Get(settings, "NotificationWindowShow"), true)
             && !Bool(Get(settings, "NotifyUpdates"), true)
@@ -772,9 +754,10 @@ public static class ControlAdvisor
             ("NotifyUpdates", "Tell you when that build exists.", "Сообщать, когда такая сборка есть."),
             ("UseFastFlagManager", "Apply ClientAppSettings.json on launch.", "Подставлять ClientAppSettings.json при запуске."),
             ("LaunchWithoutVoidstrap", "Let Roblox start even if this launcher is skipped.", "Разрешить Roblox стартовать мимо этого лаунчера."),
-            ("OptimizeRoblox", "Raise Roblox to Above Normal while it is in front.", "Поднимать Roblox до Above Normal, пока он на переднем плане."),
-            ("PriorityLimit", "CPU priority cap. Realtime is not worth it.", "Потолок приоритета CPU. Realtime не стоит того."),
-            ("SelectedCpuPriority", "Automatic uses every core. A number pins the process.", "Automatic использует все ядра. Число привязывает процесс."),
+            ("OptimizeRoblox", "Enable foreground priority-boost behavior. PriorityLimit still controls the selected process priority class.", "Включать priority-boost для игры на переднем плане. PriorityLimit отдельно задаёт класс приоритета процесса."),
+            ("ReduceMemoryOutOfFocus", "Lower Roblox CPU priority and trim its working set while it is unfocused.", "Снижать приоритет CPU и рабочий набор Roblox, когда игра не в фокусе."),
+            ("PriorityLimit", "Select the process scheduling priority. Legacy Realtime values are mapped to High.", "Задать класс приоритета процесса. Старое значение Realtime преобразуется в High."),
+            ("SelectedCpuPriority", "Automatic leaves all available processors available. A number limits CPU affinity.", "Automatic оставляет все доступные процессоры. Число ограничивает набор ядер для процесса."),
             ("FpsUnlockerEnabled", "Built-in frame-cap switch. Empty means untouched.", "Штатный переключатель предела кадров. Пусто значит «не трогали»."),
             ("FrameGenModeIndex", "0 is off. Higher modes add latency.", "0 выключает. Более высокие режимы добавляют задержку."),
             ("MotionBlurStrengthIndex", "0 is off. Do not stack this with frame generation.", "0 выключает. Не складывайте это с генерацией кадров."),
@@ -789,7 +772,7 @@ public static class ControlAdvisor
             ("ForceRobloxReinstall", "Download the Roblox client again next launch.", "Скачать клиент Roblox заново в следующий запуск."),
             ("ColorBlindnessSimulate", "Preview a deficiency instead of correcting it.", "Показать нарушение вместо коррекции."),
             ("CustomFontScale", "Roblox font scale. Keep it near 1.", "Масштаб шрифта Roblox. Держите около 1."),
-            ("MultiAccount", "Remember more than one account session.", "Помнить больше одной сессии аккаунта."),
+
             ("NotificationWindowShow", "Show the small notification window.", "Показывать маленькое окно уведомлений."),
         ];
 

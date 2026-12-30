@@ -134,8 +134,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         {
             IReadOnlyList<ControlSettingChange> changes = ControlCenterBridge.Preview(
                 App.Settings.Prop,
-                id,
-                Environment.ProcessorCount
+                id
             );
 
             if (changes.Count == 0)
@@ -171,7 +170,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             if (answer != MessageBoxResult.Yes)
                 return;
 
-            IReadOnlyList<string> changed = ControlCenterBridge.Apply(App.Settings.Prop, id, Environment.ProcessorCount);
+            IReadOnlyList<string> changed = ControlCenterBridge.Apply(App.Settings.Prop, id);
             App.Settings.Save();
             Refresh();
             _status.Text = (_russian ? "Сохранено: " : "Saved: ") + string.Join(", ", changed);

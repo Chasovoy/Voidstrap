@@ -32,18 +32,95 @@ jobs:
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.100
 
-      - name: Publish Voidstrap for Windows
-        run: dotnet publish src/Voidstrap.App/Voidstrap.csproj -c Release -r win-x64 --self-contained false -o artifacts/windows
+      - name: Build the canonical Windows launcher
+        shell: pwsh
+        run: .\publish-all.ps1 -Only windows -NoPause -NoSign -Sequential
 
-      - name: Zip the program
+      - name: Assemble and verify release assets
+        id: package
         shell: pwsh
         run: |
-          if (-not (Test-Path artifacts/windows/Voidstrap.exe)) {
-            throw "Voidstrap.exe was not published."
+          $publishDirectory = Join-Path $PWD "PublishedBuilds/Windows"
+          $executable = Join-Path $publishDirectory "Voidstrap.exe"
+          if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+            throw "The canonical Windows launcher was not produced."
           }
-          Compress-Archive -Path artifacts/windows/* -DestinationPath Voidstrap-Windows-x64.zip
+          if ((Get-Item -LiteralPath $executable).Length -le 0) {
+            throw "Voidstrap.exe is empty."
+          }
+
+          $stage = Join-Path $env:RUNNER_TEMP "voidstrap-release"
+          if (Test-Path -LiteralPath $stage) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -LiteralPath $executable -Destination (Join-Path $stage "Voidstrap.exe")
+
+          $legalFiles = @(
+            "LICENSE",
+            "LICENSE.CORESTRAP",
+            "LICENSE.FISHSTRAP",
+            "THIRD-PARTY-NOTICES.txt"
+          )
+          foreach ($name in $legalFiles) {
+            $source = Join-Path $PWD $name
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "Required legal notice is missing: $name"
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
+          }
+
+          $readme = @"
+          Chasovoy Voidstrap
+          ==================
+
+          This is an unofficial personal fork of Voidstrap.
+          It is not an official release from the upstream Voidstrap project.
+
+          Upstream source:
+          https://github.com/KloBraticc/Voidstrap
+
+          Fork source:
+          https://github.com/Chasovoy/Voidstrap
+
+          Run Voidstrap.exe to start the application.
+          This build uses the .NET 10 Desktop Runtime:
+          https://dotnet.microsoft.com/download/dotnet/10.0
+
+          Review the included license and third-party notices before redistributing.
+          "@
+          Set-Content -LiteralPath (Join-Path $stage "README-RELEASE.txt") -Value $readme -Encoding utf8
+
+          $zip = Join-Path $PWD "Voidstrap-Windows-x64.zip"
+          if (Test-Path -LiteralPath $zip) {
+            Remove-Item -LiteralPath $zip -Force
+          }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName })
+            if ($names -notcontains "Voidstrap.exe") {
+              throw "The release archive does not contain Voidstrap.exe."
+            }
+            foreach ($name in $legalFiles) {
+              if ($names -notcontains $name) {
+                throw "The release archive is missing $name."
+              }
+            }
+          }
+          finally {
+            $archive.Dispose()
+          }
+
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksum = Join-Path $PWD "Voidstrap-Windows-x64.zip.sha256"
+          Set-Content -LiteralPath $checksum -Value "$hash  Voidstrap-Windows-x64.zip" -Encoding ascii -NoNewline
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "archive_size=$((Get-Item -LiteralPath $zip).Length)" >> $env:GITHUB_OUTPUT
 
       - name: Create or update the GitHub release
         shell: pwsh
@@ -51,32 +128,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           PRE_RELEASE: ${{ inputs.prerelease }}
+          RELEASE_SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
           if ($env:RELEASE_TAG -notmatch '^[A-Za-z0-9._+-]+$') {
             throw "The release tag contains unsupported characters."
           }
           $notes = @"
-          Windows build of this personal Voidstrap fork.
+          Windows build of the Chasovoy personal Voidstrap fork.
 
-          Added Control: a settings score, plain-language explanations, and six presets (balanced, competitive, cinematic, laptop, quiet, repair). Presets change launcher settings only. They do not import FastFlags.
-
-          This is not an official Voidstrap release.
+          This is an unofficial fork, not an official Voidstrap release.
           Upstream: https://github.com/KloBraticc/Voidstrap
+          Fork: https://github.com/Chasovoy/Voidstrap
 
-          The zip needs the .NET 10 Desktop Runtime: https://dotnet.microsoft.com/download/dotnet/10.0
+          The application was published with the upstream repository's canonical Windows packaging script.
+          The archive includes the final Voidstrap.exe, license files and third-party notices.
+          .NET 10 Desktop Runtime is required: https://dotnet.microsoft.com/download/dotnet/10.0
+
+          SHA-256: $env:RELEASE_SHA256
           "@
-          $existing = gh release view $env:RELEASE_TAG --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:RELEASE_TAG Voidstrap-Windows-x64.zip --clobber
-          } else {
-            $args = @(
+
+          & gh release view $env:RELEASE_TAG --json tagName 2>$null | Out-Null
+          $existingExitCode = $LASTEXITCODE
+          if ($existingExitCode -eq 0) {
+            & gh release upload $env:RELEASE_TAG "Voidstrap-Windows-x64.zip" "Voidstrap-Windows-x64.zip.sha256" --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub could not upload the updated release assets."
+            }
+            & gh release edit $env:RELEASE_TAG --title $env:RELEASE_TAG --notes $notes
+          }
+          else {
+            $ghArgs = @(
               "release", "create", $env:RELEASE_TAG,
               "Voidstrap-Windows-x64.zip",
+              "Voidstrap-Windows-x64.zip.sha256",
               "--title", $env:RELEASE_TAG,
               "--notes", $notes
             )
             if ($env:PRE_RELEASE -eq "true") {
-              $args += "--prerelease"
+              $ghArgs += "--prerelease"
             }
-            gh @args
+            & gh @ghArgs
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "GitHub CLI could not create or update the release."
           }

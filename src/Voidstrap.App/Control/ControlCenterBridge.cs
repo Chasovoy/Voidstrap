@@ -13,9 +13,9 @@ internal static class ControlCenterBridge
             "UseFastFlagManager",
             "LaunchWithoutVoidstrap",
             "OptimizeRoblox",
+            "ReduceMemoryOutOfFocus",
             "PriorityLimit",
             "SelectedCpuPriority",
-            "MaxCpuCores",
             "FpsUnlockerEnabled",
             "FrameGenModeIndex",
             "FrameGenOverlayShow",
@@ -26,14 +26,12 @@ internal static class ControlCenterBridge
             "DownloadBufferKb",
             "EnableAnalytics",
             "ShouldExportLogs",
-            "ShouldExportConfig",
             "DisableCrash",
             "WPFSoftwareRender",
             "IsChannelEnabled",
             "ForceRobloxReinstall",
             "ColorBlindnessSimulate",
             "CustomFontScale",
-            "MultiAccount",
             "NotificationWindowShow",
             "EnableHeadsetLoudness",
             "DuckRobloxAudioOnUnfocus",
@@ -78,10 +76,10 @@ internal static class ControlCenterBridge
         return snapshot;
     }
 
-    public static IReadOnlyList<ControlSettingChange> Preview(AppSettings settings, string presetId, int processorCount)
+    public static IReadOnlyList<ControlSettingChange> Preview(AppSettings settings, string presetId)
     {
         Dictionary<string, string?> current = ReadSettings(settings);
-        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId, processorCount);
+        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId);
         List<ControlSettingChange> changes = [];
         foreach (KeyValuePair<string, string> pair in preset)
         {
@@ -96,9 +94,9 @@ internal static class ControlCenterBridge
         return changes;
     }
 
-    public static IReadOnlyList<string> Apply(AppSettings settings, string presetId, int processorCount)
+    public static IReadOnlyList<string> Apply(AppSettings settings, string presetId)
     {
-        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId, processorCount);
+        IReadOnlyDictionary<string, string> preset = ControlAdvisor.GetPreset(presetId);
         List<(PropertyInfo Property, object Value, string Description)> pending = [];
 
         foreach (KeyValuePair<string, string> pair in preset)
