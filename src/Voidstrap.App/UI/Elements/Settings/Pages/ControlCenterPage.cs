@@ -12,6 +12,8 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
 {
     private sealed record FpsModeChoice(bool? Value, string Label);
 
+    private sealed record TextChoice(string Value, string Label);
+
     private readonly StackPanel _root = new() { Margin = new Thickness(4, 4, 18, 24) };
     private readonly TabControl _tabs = new();
     private readonly TextBlock _score = new() { FontSize = 28, FontWeight = FontWeights.SemiBold };
@@ -207,6 +209,34 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 : "Allows Voidstrap to reduce Roblox resource use while the game window is unfocused.",
             () => App.Settings.Prop.ReduceMemoryOutOfFocus,
             value => App.Settings.Prop.ReduceMemoryOutOfFocus = value
+        );
+
+        string currentPriority = App.Settings.Prop.PriorityLimit ?? "Normal";
+        List<TextChoice> priorityChoices =
+        [
+            new("Normal", _russian ? "Обычный" : "Normal"),
+            new("Above Normal", _russian ? "Выше обычного" : "Above Normal"),
+            new("Below Normal", _russian ? "Ниже обычного" : "Below Normal"),
+            new("Low", _russian ? "Низкий" : "Low"),
+        ];
+        if (!priorityChoices.Any(choice => choice.Value.Equals(currentPriority, StringComparison.OrdinalIgnoreCase)))
+        {
+            string currentLabel = currentPriority.Equals("Realtime", StringComparison.OrdinalIgnoreCase)
+                ? (_russian ? "Realtime (устаревшее значение, фактически High)" : "Realtime (legacy value, maps to High)")
+                : currentPriority.Equals("High", StringComparison.OrdinalIgnoreCase)
+                    ? (_russian ? "High (агрессивный приоритет)" : "High (aggressive priority)")
+                    : currentPriority;
+            priorityChoices.Add(new TextChoice(currentPriority, currentLabel));
+        }
+        AddTextChoice(
+            content,
+            _russian ? "Приоритет процесса Roblox" : "Roblox process priority",
+            _russian
+                ? "Влияет на распределение процессорного времени между Roblox и другими программами. Высокий приоритет не гарантирует больше FPS; для обычной игры безопаснее Above Normal или Normal."
+                : "Controls CPU scheduling priority between Roblox and other apps. Higher priority does not guarantee more FPS; Normal or Above Normal is the safer everyday choice.",
+            currentPriority,
+            priorityChoices,
+            value => App.Settings.Prop.PriorityLimit = value
         );
         AddToggle(
             content,
@@ -449,6 +479,47 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             if (combo.SelectedItem is not int value || value == current)
                 return;
             write(value);
+            App.Settings.SaveDeferred();
+            Refresh();
+        };
+        parent.Children.Add(new OptionControl
+        {
+            Header = header,
+            Description = description,
+            InnerContent = combo,
+        });
+    }
+
+    private void AddTextChoice(
+        Panel parent,
+        string header,
+        string description,
+        string current,
+        IEnumerable<TextChoice> values,
+        Action<string> write
+    )
+    {
+        List<TextChoice> options = values
+            .GroupBy(choice => choice.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .ToList();
+        TextChoice selected = options.First(choice => choice.Value.Equals(current, StringComparison.OrdinalIgnoreCase));
+        ComboBox combo = new()
+        {
+            ItemsSource = options,
+            DisplayMemberPath = nameof(TextChoice.Label),
+            SelectedItem = selected,
+            MinWidth = 180,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is not TextChoice choice
+                || choice.Value.Equals(App.Settings.Prop.PriorityLimit, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            write(choice.Value);
             App.Settings.SaveDeferred();
             Refresh();
         };
