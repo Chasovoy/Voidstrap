@@ -168,7 +168,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 TextWrapping = TextWrapping.Wrap,
             });
         }
-        content.Children.Add(new Expander
+        content.Children.Add(new System.Windows.Controls.Expander
         {
             Header = _russian ? "Подробности параметров" : "Setting details",
             Content = knobs,
