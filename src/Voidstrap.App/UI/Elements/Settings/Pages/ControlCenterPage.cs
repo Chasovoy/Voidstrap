@@ -238,6 +238,41 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             priorityChoices,
             value => App.Settings.Prop.PriorityLimit = value
         );
+
+        if (Voidstrap.Utility.Platform.IsWindows || Voidstrap.Utility.Platform.UsesLinuxHost)
+        {
+            int availableProcessors = Voidstrap.Utility.Platform.UsesLinuxHost
+                ? Voidstrap.Core.CpuTopology.OnlineCpus.Count
+                : Environment.ProcessorCount;
+            string currentCpuChoice = App.Settings.Prop.SelectedCpuPriority ?? "Automatic";
+            List<TextChoice> cpuChoices =
+            [
+                new("Automatic", _russian ? "Автоматически (все доступные)" : "Automatic (all available)"),
+            ];
+            if (availableProcessors > 0
+                && (Voidstrap.Utility.Platform.UsesLinuxHost || availableProcessors <= IntPtr.Size * 8))
+            {
+                for (int count = 1; count <= availableProcessors; count++)
+                {
+                    cpuChoices.Add(new TextChoice(
+                        $"{count} Core{(count == 1 ? "" : "s")}",
+                        $"{count} {(_russian ? (count == 1 ? "ядро" : "ядра") : (count == 1 ? "core" : "cores"))}"
+                    ));
+                }
+            }
+            if (!cpuChoices.Any(choice => choice.Value.Equals(currentCpuChoice, StringComparison.OrdinalIgnoreCase)))
+                cpuChoices.Add(new TextChoice(currentCpuChoice, currentCpuChoice));
+            AddTextChoice(
+                content,
+                _russian ? "Доступные процессоры Roblox" : "Roblox CPU affinity",
+                _russian
+                    ? "Ограничивает количество логических процессоров, доступных игре. Это может снизить FPS и вызвать рывки. Обычно лучше оставить Automatic."
+                    : "Limits how many logical processors the game can use. This can reduce FPS and cause stutter. Automatic is usually best.",
+                currentCpuChoice,
+                cpuChoices,
+                value => App.Settings.Prop.SelectedCpuPriority = value
+            );
+        }
         AddToggle(
             content,
             _russian ? "Приглушать звук в фоне" : "Duck audio while unfocused",
