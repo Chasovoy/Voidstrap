@@ -166,6 +166,10 @@ git submodule update --init --recursive
 
 The canonical output is `PublishedBuilds\\Windows\\Voidstrap.exe`. The current Windows package requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 
+### Current published pre-release
+
+The repository currently publishes [`extended-1`](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-1), a Windows x64 pre-release published on December 30, 2026. It contains `Voidstrap-Windows-x64.zip` and `Voidstrap-Windows-x64.zip.sha256`. Its target commit is `4065087d969dbc40f12f020a7118d52be1029f9f`, which includes the first Control Center, six presets, CLI, and Safe Fixes. It does not include the newer interactive Control workspace changes still being reviewed in the feature PR.
+
 ### Publish a Windows x64 fork release
 
 The [Extended desktop release workflow](https://github.com/Chasovoy/Voidstrap/actions/workflows/extended-release.yml) uses the upstream canonical `publish-all.ps1` packaging path and validates the resulting ZIP and legal notices.
