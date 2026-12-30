@@ -282,8 +282,8 @@ public static class ControlAdvisor
                     "Update checks are off",
                     "Лаунчер останется на этой сборке, даже если Roblox или сам Voidstrap изменятся.",
                     "The launcher will stay on this build even when Roblox or Voidstrap changes.",
-                    "Для обычной игры лучше включить проверку. Пресет repair тоже это делает.",
-                    "Leave checks on for normal play. The repair preset turns them on."
+                    "Включите проверку обновлений в настройках лаунчера. Профиль repair эту настройку не меняет.",
+                    "Turn update checks on in the launcher settings. The repair preset does not change this option."
                 )
             );
         }
@@ -617,8 +617,8 @@ public static class ControlAdvisor
                     "The next launch will download Roblox again",
                     "Флаг принудительной переустановки ещё включён.",
                     "The force-reinstall flag is still set.",
-                    "Это нормально один раз после поломки. Потом пресет balanced его снимет.",
-                    "That is fine once after a broken install. The balanced preset clears it afterwards."
+                    "Это одноразовый запрос на переустановку. После успешной загрузки клиента Voidstrap сбрасывает флаг автоматически.",
+                    "This is a one-time reinstall request. Voidstrap clears the flag automatically after the client downloads successfully."
                 )
             );
         }
@@ -792,8 +792,8 @@ public static class ControlAdvisor
                 Balanced,
                 russian ? "Сбалансированный" : "Balanced",
                 russian
-                    ? "Безопасные значения запуска: обновления, флаги, приоритет Normal, обычные загрузки. FastFlags не трогает."
-                    : "Safe launch defaults: updates, flags, Normal priority, ordinary downloads. Does not edit FastFlags."
+                    ? "Включает проверку обновлений и менеджер FastFlags, отключает обход лаунчера, возвращает приоритет Normal и выключает размытие с генерацией кадров. FastFlags и параметры загрузки не меняет."
+                    : "Enables update checks and the FastFlag manager, disables launcher bypass, restores Normal priority, and turns off blur and frame generation. It leaves FastFlags and download tuning untouched."
             ),
             new(
                 Competitive,
