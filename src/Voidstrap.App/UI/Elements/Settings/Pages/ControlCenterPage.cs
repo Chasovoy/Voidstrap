@@ -5,7 +5,6 @@ using System.Windows.Media;
 using Voidstrap.Advisor;
 using Voidstrap.UI.Elements.Controls;
 using Voidstrap.UI.Elements.Settings;
-using Voidstrap.UI.Elements.Settings.Pages;
 
 namespace Voidstrap.UI.Elements.Settings.Pages;
 
@@ -247,7 +246,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             _russian ? "Сегменты файла" : "Download segments",
             _russian ? "На сколько частей делится крупный файл." : "How many pieces a large file is split into.",
             App.Settings.Prop.MaxDownloadSegments,
-            [1, 2, 4, 6, 8, 12, 16, 24, 32],
+            [1, 2, 4, 6, 8, 12, 16],
             value => App.Settings.Prop.MaxDownloadSegments = value
         );
         AddIntChoice(
@@ -255,7 +254,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             _russian ? "Буфер записи (КБ)" : "Write buffer (KB)",
             _russian ? "Размер буфера при сохранении загруженных данных." : "Buffer size used when writing downloaded data.",
             App.Settings.Prop.DownloadBufferKb,
-            [256, 512, 1024, 2048, 4096, 8192, 16384],
+            [64, 128, 256, 512, 1024, 2048, 4096, 8192],
             value => App.Settings.Prop.DownloadBufferKb = value
         );
 
@@ -331,10 +330,11 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         bool warnWhenEnabling = false
     )
     {
+        bool initialValue = read();
         CheckBox check = new()
         {
-            Content = _russian ? "Включено" : "Enabled",
-            IsChecked = read(),
+            Content = ToggleStateLabel(initialValue),
+            IsChecked = initialValue,
             MinWidth = 120,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
@@ -373,16 +373,24 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             if (answer != MessageBoxResult.Yes)
             {
                 _updatingControls = true;
-                check.IsChecked = read();
+                bool currentValue = read();
+                check.IsChecked = currentValue;
+                check.Content = ToggleStateLabel(currentValue);
                 _updatingControls = false;
                 return;
             }
         }
 
         write(value);
+        check.Content = ToggleStateLabel(value);
         App.Settings.SaveDeferred();
         Refresh();
     }
+
+    private string ToggleStateLabel(bool value) =>
+        value
+            ? (_russian ? "Включено" : "On")
+            : (_russian ? "Выключено" : "Off");
 
     private void AddFpsUnlockerChoice(Panel parent)
     {
