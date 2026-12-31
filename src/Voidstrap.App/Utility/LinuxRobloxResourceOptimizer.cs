@@ -503,11 +503,31 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         App.Logger.WriteLine(LogIdent, "Released " + Math.Max(0, before - after) / 1048576 + " MB from Roblox after it stayed unfocused");
     }
 
+    private void RestoreAffinityBeforeShutdown()
+    {
+        RestoreAffinity();
+        for (int attempt = 0; _affinitiesByPid.Count > 0 && attempt < 2; attempt++)
+        {
+            Thread.Sleep(200);
+            RestoreAffinity();
+        }
+
+        if (_affinitiesByPid.Count > 0)
+        {
+            App.Logger.WriteLine(
+                LogIdent,
+                "CPU affinity restoration remains incomplete for "
+                    + _affinitiesByPid.Count
+                    + " Roblox process(es); their remaining thread masks may stay restricted until those processes exit"
+            );
+        }
+    }
+
     private void Restore()
     {
         if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope) || _scope != scope)
         {
-            RestoreAffinity();
+            RestoreAffinityBeforeShutdown();
             ResetApplied();
             return;
         }
@@ -528,7 +548,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         {
             App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be restored: " + error);
         }
-        RestoreAffinity();
+        RestoreAffinityBeforeShutdown();
         ResetApplied();
     }
 
@@ -575,9 +595,17 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         _cancellation.Cancel();
         try
         {
-            _loopTask?.Wait(3000);
+            // Resource helper commands have their own bounded process timeouts.
+            // Wait for RunAsync to finish its final affinity restoration before
+            // disposing the cancellation source or returning to application shutdown.
+            _loopTask?.GetAwaiter().GetResult();
         }
-        catch (AggregateException) { }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            App.Logger.WriteLine(LogIdent, "Shutdown failed: " + ex.Message);
+        }
+        _loopTask = null;
         _cancellation.Dispose();
         GC.SuppressFinalize(this);
     }
