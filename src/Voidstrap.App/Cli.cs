@@ -55,6 +55,7 @@ internal static partial class Cli
 		  settings fix [--confirm]    Preview or apply safe settings fixes
 		  settings apply <preset>     Apply a preset and save it
 		                              Repair requires --confirm
+		  windows hags enable|disable Configure Hardware-Accelerated GPU Scheduling (admin; restart required)
 		  uninstall                   Uninstall Voidstrap
 		""";
 
@@ -197,6 +198,8 @@ internal static partial class Cli
                 return Flags(rest);
             case "settings":
                 return Settings(rest);
+            case "windows":
+                return Windows(rest);
             case "mcp":
             case "-mcp":
             case "--mcp":
@@ -351,6 +354,43 @@ internal static partial class Cli
         else
             Console.WriteLine($"Freed {Utilities.FormatBytes(result.Bytes)}, {result.InUse} items were in use");
         return 0;
+    }
+
+    private static int Windows(string[] args)
+    {
+        if (!Voidstrap.Utility.Platform.IsWindows)
+        {
+            Console.Error.WriteLine("Windows system controls are available only on Windows.");
+            return 2;
+        }
+        if (
+            args.Length != 2
+            || !args[0].Equals("hags", StringComparison.OrdinalIgnoreCase)
+            || !(args[1].Equals("enable", StringComparison.OrdinalIgnoreCase)
+                || args[1].Equals("disable", StringComparison.OrdinalIgnoreCase))
+        )
+        {
+            Console.Error.WriteLine("Usage: Voidstrap cli windows hags enable|disable");
+            return 2;
+        }
+
+        bool enabled = args[1].Equals("enable", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            Voidstrap.Utility.WindowsGamingOptimizations.SetHagsOverride(enabled);
+            string message = enabled
+                ? "HAGS was configured. Restart Windows for the driver to apply the change; support depends on the GPU and driver."
+                : "The original HAGS registry value was restored. Restart Windows for the driver to apply the change.";
+            Console.WriteLine(message);
+            App.Logger.WriteLine("Cli::Windows", message);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            App.Logger.WriteException("Cli::Windows", ex);
+            Console.Error.WriteLine("HAGS configuration failed: " + ex.Message);
+            return 1;
+        }
     }
 
     private static int Channel(string[] args)
