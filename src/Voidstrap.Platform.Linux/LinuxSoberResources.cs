@@ -21,6 +21,8 @@ public static partial class LinuxSoberResources
 
 	private static readonly Lazy<string?> FlatpakSpawn = new(() => new Voidstrap.Core.SystemProcessService().FindExecutable("flatpak-spawn"));
 
+	private static readonly Lazy<string?> Ionice = new(() => new Voidstrap.Core.SystemProcessService().FindExecutable("ionice"));
+
 	private static readonly Lazy<bool> HostSupport = new(() => RunHost(["sh", "-c", "test -f /sys/fs/cgroup/cgroup.controllers && command -v systemctl >/dev/null && command -v taskset >/dev/null"], out _, 3000));
 
 	private static readonly Lazy<bool> HostTaskset = new(() => RunHost(["sh", "-c", "command -v taskset >/dev/null"], out _, 3000));
@@ -199,46 +201,156 @@ public static partial class LinuxSoberResources
 		return processIds;
 	}
 
+	private const int IoprioClassShift = 13;
+	private const int IoprioDataMask = 0x1fff;
+	private const int IoprioClassNone = 0;
+	private const int IoprioClassRealtime = 1;
+	private const int IoprioClassBestEffort = 2;
+	private const int IoprioClassIdle = 3;
+
+	private static bool RunIonice(IReadOnlyList<string> arguments, out string output)
+	{
+		output = "";
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			List<string> hostArguments = ["ionice", .. arguments];
+			return RunHost(hostArguments, out output, 1500);
+		}
+
+		string? ionice = Ionice.Value;
+		if (string.IsNullOrWhiteSpace(ionice))
+			return false;
+
+		ProcessStartInfo startInfo = new(ionice)
+		{
+			UseShellExecute = false,
+			CreateNoWindow = true,
+			RedirectStandardOutput = true,
+			RedirectStandardError = true
+		};
+		foreach (string argument in arguments)
+			startInfo.ArgumentList.Add(argument);
+
+		try
+		{
+			using Process? process = Process.Start(startInfo);
+			if (process is null)
+				return false;
+			Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
+			Task<string> standardError = process.StandardError.ReadToEndAsync();
+			if (!process.WaitForExit(1500))
+			{
+				try
+				{
+					process.Kill(entireProcessTree: true);
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+				{
+				}
+				try
+				{
+					process.WaitForExit(1000);
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+				{
+				}
+				return false;
+			}
+
+			output = standardOutput.Wait(1000) ? standardOutput.Result : "";
+			if (process.ExitCode == 0)
+				return true;
+			if (output.Length == 0 && standardError.Wait(1000))
+				output = standardError.Result.Trim();
+			return false;
+		}
+		catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+		{
+			output = ex.Message;
+			return false;
+		}
+	}
+
+	private static bool TryParseIoPriority(string output, out int encoded)
+	{
+		encoded = 0;
+		string text = output.ToLowerInvariant();
+		int priorityClass =
+			text.Contains("realtime", StringComparison.Ordinal) ? IoprioClassRealtime
+			: text.Contains("best-effort", StringComparison.Ordinal) ? IoprioClassBestEffort
+			: text.Contains("idle", StringComparison.Ordinal) ? IoprioClassIdle
+			: text.Contains("none", StringComparison.Ordinal) ? IoprioClassNone
+			: -1;
+		if (priorityClass < 0)
+			return false;
+
+		int data = 0;
+		int priorityIndex = text.IndexOf("prio ", StringComparison.Ordinal);
+		if (priorityIndex >= 0)
+		{
+			string remainder = text[(priorityIndex + 5)..].TrimStart();
+			int length = 0;
+			while (length < remainder.Length && char.IsDigit(remainder[length]))
+				length++;
+			if (length == 0 || !int.TryParse(remainder.AsSpan(0, length), NumberStyles.None, CultureInfo.InvariantCulture, out data))
+				return false;
+		}
+		else if (priorityClass is IoprioClassRealtime or IoprioClassBestEffort)
+		{
+			return false;
+		}
+
+		if (priorityClass == IoprioClassIdle)
+			data = 0;
+		if (data < 0 || data > IoprioDataMask)
+			return false;
+		encoded = (priorityClass << IoprioClassShift) | data;
+		return true;
+	}
+
+	public static bool TryGetIoPriority(int processId, out int encoded)
+	{
+		encoded = 0;
+		if (!HostSystem.UsesLinuxHost || processId <= 0)
+			return false;
+		if (!RunIonice(["-p", processId.ToString(CultureInfo.InvariantCulture)], out string output))
+			return false;
+		return TryParseIoPriority(output, out encoded);
+	}
+
+	public static bool TrySetIoPriority(int processId, int encoded)
+	{
+		if (!HostSystem.UsesLinuxHost || processId <= 0)
+			return false;
+		int priorityClass = (encoded >> IoprioClassShift) & 0x7;
+		int data = encoded & IoprioDataMask;
+		if (priorityClass is < IoprioClassNone or > IoprioClassIdle)
+			return false;
+
+		List<string> arguments = ["-c", priorityClass.ToString(CultureInfo.InvariantCulture)];
+		if (priorityClass is IoprioClassRealtime or IoprioClassBestEffort)
+		{
+			if (data > 7)
+				return false;
+			arguments.Add("-n");
+			arguments.Add(data.ToString(CultureInfo.InvariantCulture));
+		}
+		arguments.Add("-p");
+		arguments.Add(processId.ToString(CultureInfo.InvariantCulture));
+		return RunIonice(arguments, out _);
+	}
+
 	public static bool TrySetBestEffortIoPriority(IReadOnlyList<int> processIds, int priority = 0)
 	{
 		if (!HostSystem.UsesLinuxHost || processIds.Count == 0)
 			return false;
 		int clamped = Math.Clamp(priority, 0, 7);
+		int encoded = (IoprioClassBestEffort << IoprioClassShift) | clamped;
 		bool applied = false;
-		foreach (int pid in processIds)
+		foreach (int processId in processIds)
 		{
-			if (pid <= 0)
-				continue;
-			string[] args = ["-c", "2", "-n", clamped.ToString(CultureInfo.InvariantCulture), "-p", pid.ToString(CultureInfo.InvariantCulture)];
-			if (LinuxFlatpakHost.IsSandboxed)
-			{
-				if (RunHost(["ionice", .. args], out _, 1500))
-					applied = true;
-			}
-			else
-			{
-				try
-				{
-					string? ionice = new Voidstrap.Core.SystemProcessService().FindExecutable("ionice");
-					if (string.IsNullOrWhiteSpace(ionice))
-						return false;
-					ProcessStartInfo startInfo = new(ionice)
-					{
-						UseShellExecute = false,
-						CreateNoWindow = true,
-						RedirectStandardOutput = true,
-						RedirectStandardError = true
-					};
-					foreach (string arg in args)
-						startInfo.ArgumentList.Add(arg);
-					using Process? process = Process.Start(startInfo);
-					if (process is not null && process.WaitForExit(1500) && process.ExitCode == 0)
-						applied = true;
-				}
-				catch (Exception)
-				{
-				}
-			}
+			if (processId > 0 && TrySetIoPriority(processId, encoded))
+				applied = true;
 		}
 		return applied;
 	}
