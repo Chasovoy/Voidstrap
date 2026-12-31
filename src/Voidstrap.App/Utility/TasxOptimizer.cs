@@ -29,6 +29,8 @@ internal sealed partial class TasxOptimizer : IDisposable
 
     private const uint ExecutionSpeed = 0x1;
 
+    private const uint MemoryPriorityLow = 2;
+
     private readonly Dictionary<int, Instance> _instances = new Dictionary<int, Instance>();
 
     private readonly CancellationTokenSource _cancellationTokenSource = new CancellationTokenSource();
@@ -331,7 +333,7 @@ internal sealed partial class TasxOptimizer : IDisposable
 
         if (instance.OriginalMemoryPriority is uint originalMemoryPriority)
         {
-            uint desiredMemoryPriority = focused ? originalMemoryPriority : 2u;
+            uint desiredMemoryPriority = focused ? originalMemoryPriority : MemoryPriorityLow;
             if (RobloxProcessOptimizer.SetMemoryPriority(process, desiredMemoryPriority))
                 instance.MemoryPriorityChanged = desiredMemoryPriority != originalMemoryPriority;
             else
