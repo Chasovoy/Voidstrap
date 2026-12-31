@@ -526,7 +526,7 @@ namespace Voidstrap.UI.ViewModels.Settings
                 Status = string.Format(Strings.Ui_ExportedTo, Path.GetFileName(picker.FileName));
                 App.Logger.WriteLine(LOG_IDENT, "Exported an encrypted account");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 App.Logger.WriteLine(LOG_IDENT, "The encrypted account could not be saved: " + ex.GetType().Name);
                 Status = string.Format(Strings.Library_PrivateServers_Settings_SaveFailed, ex.Message);
@@ -549,10 +549,10 @@ namespace Voidstrap.UI.ViewModels.Settings
             string? cookie;
             try
             {
-                byte[] file = await File.ReadAllBytesAsync(picker.FileName);
+                byte[] file = await AccountVault.ReadFileAsync(picker.FileName);
                 cookie = await Task.Run(() => AccountVault.TryOpen(file, password));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 App.Logger.WriteLine(LOG_IDENT, "The encrypted account could not be read: " + ex.GetType().Name);
                 cookie = null;

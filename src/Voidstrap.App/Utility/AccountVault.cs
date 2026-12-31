@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Konscious.Security.Cryptography;
 
 namespace Voidstrap.Utility;
@@ -10,6 +13,8 @@ public static class AccountVault
     public const int MinimumPasswordLength = 12;
 
     public const string Extension = ".vsaccount";
+
+    internal const int MaximumFileBytes = 64 * 1024;
 
     private const int MemoryKiB = 256 * 1024;
 
@@ -25,16 +30,21 @@ public static class AccountVault
 
     private const int TagBytes = 16;
 
-    private const int MaximumFileBytes = 64 * 1024;
-
     private const int HeaderBytes = 4 + 4 + 4 + 4 + SaltBytes + NonceBytes;
+
+    private const int MaximumPlaintextBytes = MaximumFileBytes - HeaderBytes - TagBytes;
 
     private static ReadOnlySpan<byte> Magic => "VSA1"u8;
 
     public static byte[] Seal(string cookie, string password)
     {
+        ArgumentNullException.ThrowIfNull(cookie);
+        ArgumentNullException.ThrowIfNull(password);
         if (password.Length < MinimumPasswordLength)
             throw new ArgumentException("The password is too short.", nameof(password));
+        int plainLength = Encoding.UTF8.GetByteCount(cookie);
+        if (plainLength is <= 0 or > MaximumPlaintextBytes)
+            throw new InvalidDataException("The account session exceeds the encrypted file size limit.");
         byte[] plain = Encoding.UTF8.GetBytes(cookie);
         byte[] output = new byte[HeaderBytes + TagBytes + plain.Length];
         byte[] key = [];
@@ -62,6 +72,33 @@ public static class AccountVault
             CryptographicOperations.ZeroMemory(plain);
             CryptographicOperations.ZeroMemory(key);
         }
+    }
+
+    internal static async Task<byte[]> ReadFileAsync(string path, CancellationToken token = default)
+    {
+        await using FileStream stream = new(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            4096,
+            FileOptions.Asynchronous | FileOptions.SequentialScan
+        );
+        if (stream.Length is <= HeaderBytes + TagBytes or > MaximumFileBytes)
+            throw new InvalidDataException("The encrypted account file has an invalid size.");
+        byte[] file = new byte[checked((int)stream.Length)];
+        int offset = 0;
+        while (offset < file.Length)
+        {
+            int read = await stream.ReadAsync(file.AsMemory(offset), token).ConfigureAwait(false);
+            if (read == 0)
+                throw new InvalidDataException("The encrypted account file changed while it was being read.");
+            offset += read;
+        }
+        byte[] extra = new byte[1];
+        if (await stream.ReadAsync(extra, token).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("The encrypted account file exceeds the size limit.");
+        return file;
     }
 
     public static string? TryOpen(byte[] file, string password)
