@@ -62,7 +62,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private readonly Dictionary<int, int> _originalIoPriorities = [];
 
-    private readonly HashSet<int> _ioPriorityCaptureFailures = [];
+    private readonly HashSet<int> _ioPriorityApplyFailures = [];
 
     private readonly HashSet<int> _ioPriorityRestoreFailures = [];
 
@@ -201,7 +201,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
             if (!LinuxSoberResources.TryGetIoPriority(processId, out int original))
             {
-                if (_ioPriorityCaptureFailures.Add(processId))
+                if (_ioPriorityApplyFailures.Add(processId))
                     App.Logger.WriteLine(
                         LogIdent,
                         "Mocktail I/O priority boost skipped for process " + processId + " because its original priority could not be read"
@@ -211,18 +211,18 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
             if (original == desired)
             {
-                _ioPriorityCaptureFailures.Remove(processId);
+                _ioPriorityApplyFailures.Remove(processId);
                 continue;
             }
 
             if (LinuxSoberResources.TrySetIoPriority(processId, desired))
             {
                 _originalIoPriorities[processId] = original;
-                _ioPriorityCaptureFailures.Remove(processId);
+                _ioPriorityApplyFailures.Remove(processId);
                 _ioPriorityRestoreFailures.Remove(processId);
                 App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " to best effort class 0");
             }
-            else if (_ioPriorityCaptureFailures.Add(processId))
+            else if (_ioPriorityApplyFailures.Add(processId))
             {
                 App.Logger.WriteLine(LogIdent, "Mocktail I/O priority could not be raised for process " + processId + "; the optimizer will retry");
             }
@@ -761,7 +761,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         _affinityApplyFailures.Clear();
         _unfocusedSince = 0;
         _trimmed = false;
-        _ioPriorityCaptureFailures.Clear();
+        _ioPriorityApplyFailures.Clear();
         _ioPriorityRestoreFailures.Clear();
     }
 
