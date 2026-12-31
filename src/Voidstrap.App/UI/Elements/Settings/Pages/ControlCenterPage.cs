@@ -244,7 +244,10 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             value => App.Settings.Prop.PriorityLimit = value
         );
 
-        if (Voidstrap.Utility.Platform.IsWindows || Voidstrap.Utility.Platform.UsesLinuxHost)
+        bool linuxCpuAffinitySupported = Voidstrap.Utility.Platform.UsesLinuxHost
+            && Voidstrap.Core.CpuTopology.OnlineCpus.Count > 0
+            && Voidstrap.Core.CpuTopology.OnlineCpus.All(cpu => cpu >= 0 && cpu < IntPtr.Size * 8);
+        if (Voidstrap.Utility.Platform.IsWindows || linuxCpuAffinitySupported)
         {
             int availableProcessors = Voidstrap.Utility.Platform.UsesLinuxHost
                 ? Voidstrap.Core.CpuTopology.OnlineCpus.Count
