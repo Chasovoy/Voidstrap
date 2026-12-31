@@ -201,6 +201,8 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         HashSet<int> activePids = processIds.Where(pid => pid > 0).ToHashSet();
         foreach (int stalePid in _ioPrioritiesByProcess.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
             RestoreIoPriorityForProcess(stalePid);
+        foreach (int stalePid in _ioPriorityExternalOverridesByProcess.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+            _ioPriorityExternalOverridesByProcess.Remove(stalePid);
 
         int desired = (2 << 13); // Best-effort class, priority 0.
         foreach (int processId in activePids)
@@ -209,6 +211,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             if (!boost)
             {
                 _ioPriorityExternalOverridesByProcess.Remove(processId);
+                _ioPriorityApplyFailures.Remove(processId);
                 RestoreIoPriorityForProcess(processId);
                 continue;
             }
@@ -301,6 +304,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         {
             _ioPrioritiesByProcess.Remove(processId);
             _ioPriorityExternalOverridesByProcess.Remove(processId);
+            _ioPriorityApplyFailures.Remove(processId);
             _ioPriorityRestoreFailures.Remove(processId);
             return;
         }
