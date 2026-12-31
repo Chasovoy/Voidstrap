@@ -32,6 +32,7 @@ internal static class SelectiveSettingsProfiles
                 "OptimizeRoblox",
                 "ReduceMemoryOutOfFocus",
                 "RobloxEfficiencyMode",
+                "TasxOptimization",
                 "RobloxMemoryLimitEnabled",
                 "RobloxMemoryLimitMb",
                 "PriorityLimit",
@@ -310,17 +311,17 @@ internal static class SelectiveSettingsProfiles
 
         if (propertyName == "MaxConcurrentDownloads"
             && value is int downloads
-            && !new[] { 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32 }.Contains(downloads))
+            && downloads != DownloadConfiguration.NormalizeConcurrent(downloads))
             throw new InvalidDataException("Unsupported concurrent download count.");
 
         if (propertyName == "MaxDownloadSegments"
             && value is int segments
-            && !new[] { 1, 2, 4, 6, 8, 12, 16 }.Contains(segments))
+            && segments != DownloadConfiguration.NormalizeSegments(segments))
             throw new InvalidDataException("Unsupported download segment count.");
 
         if (propertyName == "DownloadBufferKb"
             && value is int buffer
-            && !new[] { 64, 128, 256, 512, 1024, 2048, 4096, 8192 }.Contains(buffer))
+            && buffer != DownloadConfiguration.NormalizeBuffer(buffer))
             throw new InvalidDataException("Unsupported download buffer size.");
 
         if (propertyName == "RobloxMemoryLimitMb"
