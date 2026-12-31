@@ -43,6 +43,10 @@ internal static partial class WindowsGamingOptimizations
         public bool WindowedGameOptimizationOriginalValueExists { get; set; }
         public int WindowedGameOptimizationOriginalValueKind { get; set; } = (int)RegistryValueKind.String;
         public List<string> WindowedGameOptimizationOriginalEntries { get; set; } = [];
+
+        public bool HagsOverrideActive { get; set; }
+        public bool HagsOriginalValueExists { get; set; }
+        public int HagsOriginalValue { get; set; }
     }
 
     private readonly record struct RegistrySnapshot(bool Exists, int Value);
@@ -97,6 +101,15 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
+    public static bool IsHagsOverrideActive
+    {
+        get
+        {
+            lock (Gate)
+                return Platform.IsWindows && LoadState().HagsOverrideActive;
+        }
+    }
+
     public static void RestoreAll()
     {
         EnsureWindows();
@@ -105,6 +118,7 @@ internal static partial class WindowsGamingOptimizations
         TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
         TryRestore(() => SetHighPerformancePowerPlan(false), failures);
         TryRestore(() => SetWindowedGameOptimizations(false), failures);
+        TryRestore(() => SetHagsOverride(false), failures);
         if (failures.Count > 0)
             throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
     }
@@ -354,6 +368,128 @@ internal static partial class WindowsGamingOptimizations
             state.WindowedGameOptimizationOriginalEntries = [];
             SaveState(state);
         }
+    }
+
+    public static async Task SetHagsOverrideAsync(bool enabled)
+    {
+        EnsureWindows();
+        if (!ProcessElevation.IsAdministrator())
+        {
+            using Process? elevated = ProcessElevation.StartElevated(["cli", "windows", "hags", enabled ? "enable" : "disable"]);
+            if (elevated == null)
+                throw new OperationCanceledException("Administrator approval was cancelled.");
+            await elevated.WaitForExitAsync().ConfigureAwait(false);
+            if (elevated.ExitCode != 0)
+                throw new InvalidOperationException("The elevated HAGS change failed. Check the Voidstrap log for details.");
+            return;
+        }
+
+        SetHagsOverride(enabled);
+    }
+
+    public static void SetHagsOverride(bool enabled)
+    {
+        lock (Gate)
+        {
+            EnsureWindows();
+            if (!ProcessElevation.IsAdministrator())
+                throw new UnauthorizedAccessException("Changing Hardware-Accelerated GPU Scheduling requires administrator permissions.");
+
+            const string keyPath = @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+            const string valueName = "HwSchMode";
+            State state = LoadState();
+            if (state.HagsOverrideActive == enabled)
+                return;
+
+            if (enabled)
+            {
+                RegistrySnapshot original = ReadDword(RegistryHive.LocalMachine, keyPath, valueName);
+                state.HagsOriginalValueExists = original.Exists;
+                state.HagsOriginalValue = original.Value;
+                state.HagsOverrideActive = true;
+                SaveState(state);
+                try
+                {
+                    WriteDword(RegistryHive.LocalMachine, keyPath, valueName, 2);
+                }
+                catch (Exception applyFailure)
+                {
+                    RollbackHags(state, original, applyFailure);
+                    throw;
+                }
+                return;
+            }
+
+            RestoreDword(RegistryHive.LocalMachine, keyPath, valueName, new RegistrySnapshot(state.HagsOriginalValueExists, state.HagsOriginalValue));
+            state.HagsOverrideActive = false;
+            state.HagsOriginalValueExists = false;
+            state.HagsOriginalValue = 0;
+            SaveState(state);
+        }
+    }
+
+    private static void RollbackHags(State state, RegistrySnapshot original, Exception applyFailure)
+    {
+        try
+        {
+            RestoreDword(
+                RegistryHive.LocalMachine,
+                @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+                "HwSchMode",
+                original
+            );
+            state.HagsOverrideActive = false;
+            state.HagsOriginalValueExists = false;
+            state.HagsOriginalValue = 0;
+            SaveState(state);
+        }
+        catch (Exception rollbackFailure)
+        {
+            throw new AggregateException(
+                "HAGS could not be configured, and the original system setting could not be restored. The saved override state was kept for retry.",
+                applyFailure,
+                rollbackFailure
+            );
+        }
+    }
+
+    private static RegistrySnapshot ReadDword(RegistryHive hive, string keyPath, string valueName)
+    {
+        using RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        using RegistryKey? key = baseKey.OpenSubKey(keyPath, writable: false);
+        if (key == null || !key.GetValueNames().Contains(valueName, StringComparer.OrdinalIgnoreCase))
+            return new RegistrySnapshot(false, 0);
+        if (key.GetValueKind(valueName) != RegistryValueKind.DWord)
+            throw new InvalidDataException("The existing Windows setting is not a DWORD value: " + valueName);
+        object? value = key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        return value is int number
+            ? new RegistrySnapshot(true, number)
+            : throw new InvalidDataException("The existing Windows setting could not be read: " + valueName);
+    }
+
+    private static void WriteDword(RegistryHive hive, string keyPath, string valueName, int value)
+    {
+        using RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        using RegistryKey key = baseKey.CreateSubKey(keyPath, writable: true)
+            ?? throw new IOException("Could not open the Windows registry key: " + keyPath);
+        key.SetValue(valueName, value, RegistryValueKind.DWord);
+        if (key.GetValueKind(valueName) != RegistryValueKind.DWord || key.GetValue(valueName) is not int actual || actual != value)
+            throw new IOException("Windows did not retain the requested registry value: " + valueName);
+    }
+
+    private static void RestoreDword(RegistryHive hive, string keyPath, string valueName, RegistrySnapshot original)
+    {
+        if (original.Exists)
+        {
+            WriteDword(hive, keyPath, valueName, original.Value);
+            return;
+        }
+
+        using RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        using RegistryKey? key = baseKey.OpenSubKey(keyPath, writable: true);
+        if (key == null)
+            return;
+        key.DeleteValue(valueName, throwOnMissingValue: false);
     }
 
     private static RegistryStringSnapshot ReadString(string keyPath, string valueName)
