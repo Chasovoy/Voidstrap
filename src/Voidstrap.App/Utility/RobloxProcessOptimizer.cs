@@ -447,22 +447,36 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             RestoreCpuAffinity(process, originalAffinity);
             return;
         }
+        if (!originalAffinity.HasValue || originalAffinity.Value == IntPtr.Zero)
+        {
+            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because the original affinity mask is unavailable");
+            return;
+        }
+
         int pointerBits = IntPtr.Size * 8;
+        ulong originalMask = unchecked((ulong)originalAffinity.Value.ToInt64());
+
         if (Platform.UsesLinuxHost)
         {
-            IReadOnlyList<int> availableCpus = Voidstrap.Core.CpuTopology.AffinityCpus;
-            if (availableCpus.Count == 0)
+            List<int> processAllowedCpus = [];
+            foreach (int cpu in Voidstrap.Core.CpuTopology.AffinityCpus)
             {
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because no allowed CPUs can be represented by the process affinity mask");
+                if (cpu >= 0 && cpu < pointerBits && (originalMask & (1UL << cpu)) != 0)
+                    processAllowedCpus.Add(cpu);
+            }
+
+            if (processAllowedCpus.Count == 0)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the Roblox process has no representable CPUs in its original affinity mask");
                 return;
             }
-            if (limit.Value >= availableCpus.Count)
+            if (limit.Value >= processAllowedCpus.Count)
             {
                 RestoreCpuAffinity(process, originalAffinity);
                 return;
             }
 
-            IReadOnlyList<int> selectedCpus = Voidstrap.Core.CpuTopology.Select(limit.Value);
+            IReadOnlyList<int> selectedCpus = Voidstrap.Core.CpuTopology.Select(limit.Value, processAllowedCpus);
             if (selectedCpus.Count != limit.Value)
             {
                 App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology is incomplete");
@@ -471,19 +485,12 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
 
             ulong linuxMask = 0;
             foreach (int cpu in selectedCpus)
-            {
-                if (cpu < 0 || cpu >= pointerBits)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology cannot be represented by the process affinity mask");
-                    return;
-                }
                 linuxMask |= 1UL << cpu;
-            }
 
             try
             {
                 process.ProcessorAffinity = new IntPtr(unchecked((long)linuxMask));
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors using the allowed CPU topology");
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors using its original allowed CPU topology");
             }
             catch (Exception ex)
             {
@@ -492,22 +499,38 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             return;
         }
 
-        int processorCount = ProcessorCount;
-        if (processorCount > pointerBits)
+        if (ProcessorCount > pointerBits)
         {
             App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because this system uses Windows processor groups");
             return;
         }
-        if (limit.Value >= processorCount)
+
+        List<int> windowsAllowedCpus = [];
+        for (int cpu = 0; cpu < pointerBits; cpu++)
+        {
+            if ((originalMask & (1UL << cpu)) != 0)
+                windowsAllowedCpus.Add(cpu);
+        }
+
+        if (windowsAllowedCpus.Count == 0)
+        {
+            App.Logger.WriteLine("RobloxProcessOptimizer", "Windows CPU limit skipped because the original affinity mask contains no representable CPUs");
+            return;
+        }
+        if (limit.Value >= windowsAllowedCpus.Count)
         {
             RestoreCpuAffinity(process, originalAffinity);
             return;
         }
+
+        ulong windowsMask = 0;
+        for (int index = 0; index < limit.Value; index++)
+            windowsMask |= 1UL << windowsAllowedCpus[index];
+
         try
         {
-            ulong mask = (1UL << limit.Value) - 1UL;
-            process.ProcessorAffinity = new IntPtr(unchecked((long)mask));
-            App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors");
+            process.ProcessorAffinity = new IntPtr(unchecked((long)windowsMask));
+            App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors within its original allowed CPU mask");
         }
         catch (Exception ex)
         {
