@@ -461,6 +461,31 @@ public static partial class LinuxSoberResources
 		_ => null,
 	};
 
+	private static string NormalizeCgroupPropertyValue(string property, string raw)
+	{
+		raw = raw.Trim();
+		if (property.Equals("MemoryHigh", StringComparison.OrdinalIgnoreCase) && raw.Equals("max", StringComparison.OrdinalIgnoreCase))
+			return "infinity";
+
+		if (property.Equals("IOWeight", StringComparison.OrdinalIgnoreCase))
+		{
+			foreach (string line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			{
+				string[] parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+				if (
+					parts.Length >= 2
+					&& parts[0].Equals("default", StringComparison.OrdinalIgnoreCase)
+					&& int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int weight)
+					&& weight is >= 1 and <= 10000
+				)
+					return weight.ToString(CultureInfo.InvariantCulture);
+			}
+			throw new InvalidDataException("The default I/O weight could not be parsed from cgroup v2 io.weight");
+		}
+
+		return raw;
+	}
+
 	/// <summary>Reads the original cgroup v2 values used by the resource optimizer.</summary>
 	public static Dictionary<string, string> ReadProperties(
 		LinuxSoberScope scope,
@@ -491,10 +516,12 @@ public static partial class LinuxSoberResources
 			string command =
 				"while [ \"$#\" -gt 1 ]; do "
 				+ "property=\"$1\"; file=\"$2\"; shift 2; "
-				+ "if [ -r \"$file\" ]; then "
-				+ "value=$(cat \"$file\") || exit 1; "
+				+ "if [ ! -r \"$file\" ]; then printf '%s=__UNREADABLE__\\n' \"$property\"; continue; fi; "
+				+ "if [ \"$property\" = IOWeight ]; then "
+				+ "value=; while read -r device weight rest; do if [ \"$device\" = default ]; then value=\"$weight\"; break; fi; done < \"$file\"; "
+				+ "[ -n \"$value\" ] || exit 1; "
+				+ "else value=$(cat \"$file\") || exit 1; fi; "
 				+ "printf '%s=%s\\n' \"$property\" \"$value\"; "
-				+ "else printf '%s=__UNREADABLE__\\n' \"$property\"; fi; "
 				+ "done";
 			List<string> arguments = ["sh", "-c", command, "sh"];
 			foreach ((string property, string file) in requested)
@@ -521,7 +548,14 @@ public static partial class LinuxSoberResources
 					failures.Add(property + ": cgroup file could not be read");
 					continue;
 				}
-				values[property] = value;
+				try
+				{
+					values[property] = NormalizeCgroupPropertyValue(property, value);
+				}
+				catch (InvalidDataException ex)
+				{
+					failures.Add(property + ": " + ex.Message);
+				}
 			}
 			return values;
 		}
@@ -530,7 +564,7 @@ public static partial class LinuxSoberResources
 		{
 			try
 			{
-				values[property] = File.ReadAllText(file).Trim();
+				values[property] = NormalizeCgroupPropertyValue(property, File.ReadAllText(file));
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
