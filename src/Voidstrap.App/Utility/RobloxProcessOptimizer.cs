@@ -437,8 +437,13 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         int pointerBits = IntPtr.Size * 8;
         if (Platform.UsesLinuxHost)
         {
-            IReadOnlyList<int> onlineCpus = Voidstrap.Core.CpuTopology.OnlineCpus;
-            if (limit.Value >= onlineCpus.Count)
+            IReadOnlyList<int> availableCpus = Voidstrap.Core.CpuTopology.AffinityCpus;
+            if (availableCpus.Count == 0)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because no allowed CPUs can be represented by the process affinity mask");
+                return;
+            }
+            if (limit.Value >= availableCpus.Count)
             {
                 RestoreCpuAffinity(process, originalAffinity);
                 return;
@@ -560,7 +565,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             return null;
         }
-        return Math.Min(limit, Platform.UsesLinuxHost ? Voidstrap.Core.CpuTopology.OnlineCpus.Count : ProcessorCount);
+        return Math.Min(limit, Platform.UsesLinuxHost ? Voidstrap.Core.CpuTopology.AffinityCpus.Count : ProcessorCount);
     }
 
     private static bool IsAutomaticCpuLimit(string? selection)
