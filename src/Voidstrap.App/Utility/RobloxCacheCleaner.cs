@@ -149,6 +149,11 @@ internal static class RobloxCacheCleaner
     {
         if (!Directory.Exists(root))
             return true;
+        if (IsLink(new DirectoryInfo(root)))
+        {
+            App.Logger?.WriteLine("RobloxCacheCleaner::SetStorageAside", "Leaving a linked Roblox storage root untouched: " + root);
+            return true;
+        }
         doomed.AddRange(Leftovers(root));
         string trash = NewTrash(root);
         if (!TryMoveDatabase(root, trash))
