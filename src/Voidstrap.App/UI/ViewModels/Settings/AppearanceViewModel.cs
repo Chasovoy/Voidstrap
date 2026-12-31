@@ -711,29 +711,63 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
         }
     }
 
-    private static void ApplyBackdropToMainWindow()
+    internal static void ApplyBackdropToMainWindow()
     {
         if (Application.Current == null)
-        {
             return;
-        }
+
         foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray())
         {
             if (window is Voidstrap.UI.Elements.Settings.MainWindow mainWindow)
-            {
                 Voidstrap.UI.WindowBackdrop.ApplyMainWindow(mainWindow);
-            }
             else
-            {
                 Voidstrap.UI.WindowBackdrop.Apply(window);
-            }
         }
-        foreach (
-            Voidstrap.UI.Elements.ContextMenu.MenuContainer menu in Application.Current.Windows.OfType<Voidstrap.UI.Elements.ContextMenu.MenuContainer>()
-        )
-        {
+
+        foreach (Voidstrap.UI.Elements.ContextMenu.MenuContainer menu in Application.Current.Windows.OfType<Voidstrap.UI.Elements.ContextMenu.MenuContainer>())
             menu.ApplyBackdrop();
+    }
+
+    internal static void ApplyProfileChanges(
+        Voidstrap.Models.Persistable.AppSettings previous,
+        Voidstrap.Models.Persistable.AppSettings next
+    )
+    {
+        if (Application.Current == null)
+            return;
+
+        bool themeChanged = previous.Theme2 != next.Theme2;
+        bool accentChanged = previous.CustomAccentColor != next.CustomAccentColor
+            || previous.CustomAccentGradient != next.CustomAccentGradient;
+        bool backdropChanged = previous.WindowBackdrop != next.WindowBackdrop;
+
+        if (themeChanged)
+        {
+            ThemeTransition.RememberSystemTheme();
+            foreach (WpfUiWindow window in Application.Current.Windows.OfType<WpfUiWindow>().ToArray())
+                ThemeTransition.Animate(window, window.ApplyTheme);
         }
+
+        if (accentChanged)
+        {
+            Voidstrap.Utility.SystemAccent.Refresh();
+            Voidstrap.UI.WindowBackdrop.InvalidateSurfaceCache();
+        }
+
+        if (themeChanged || accentChanged || backdropChanged)
+            ApplyBackdropToMainWindow();
+
+        if (previous.UiZoomPercent != next.UiZoomPercent)
+            Voidstrap.UI.Elements.Settings.MainWindow.ApplyUiZoomToOpenWindows();
+
+        if (previous.WindowCornerStyle != next.WindowCornerStyle)
+            CornerStyle.ApplyWindowCorners();
+
+        if (previous.UiCornerScale != next.UiCornerScale)
+            CornerStyle.ApplyControlScale();
+
+        if (previous.ClearFont != next.ClearFont)
+            App.ApplyClearFontToOpenWindows();
     }
 
     public Visibility CustomThemeEditorVisibility => App.Settings.Prop.Theme2 == Theme.Custom ? Visibility.Visible : Visibility.Collapsed;
