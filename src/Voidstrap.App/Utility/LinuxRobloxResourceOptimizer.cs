@@ -116,11 +116,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         bool mocktailPowerBoost = MocktailPerformanceEngine.IsPowerBoostActiveForMocktail(settings);
         if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope))
         {
+            IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
             if (_scope.HasValue)
             {
                 if (!RestoreScopeProperties(_scope.Value))
                 {
                     RestoreAffinity();
+                    ApplyIoPriorityForProcesses(directPids, mocktailPowerBoost);
                     return;
                 }
                 _scope = null;
@@ -128,7 +130,6 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 _scopePropertiesCaptured = false;
             }
 
-            IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
             ApplyIoPriorityForProcesses(directPids, mocktailPowerBoost);
             if (directPids.Count > 0)
             {
@@ -146,6 +147,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             if (_scope.HasValue && !RestoreScopeProperties(_scope.Value))
             {
                 RestoreAffinity();
+                ApplyIoPriorityForProcesses(LinuxSoberResources.GetProcessIds(scope), mocktailPowerBoost);
                 return;
             }
 
