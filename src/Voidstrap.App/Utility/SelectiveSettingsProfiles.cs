@@ -62,7 +62,6 @@ internal static class SelectiveSettingsProfiles
                 "CustomAccentColor",
                 "CustomAccentGradient",
                 "WindowBackdrop",
-                "CustomFontScale",
                 "ClearFont",
                 "WindowCornerStyle",
                 "UiCornerScale",
@@ -364,8 +363,6 @@ internal static class SelectiveSettingsProfiles
             && (!double.IsFinite(cornerScale) || cornerScale < Voidstrap.UI.CornerStyle.MinScale || cornerScale > Voidstrap.UI.CornerStyle.MaxScale))
             throw new InvalidDataException("Unsupported UI corner scale.");
 
-        if (propertyName == "CustomFontScale" && value is double fontScale && !double.IsFinite(fontScale))
-            throw new InvalidDataException("Custom font scale must be finite.");
     }
 
     private static bool IsValidCpuSelection(string selection)
