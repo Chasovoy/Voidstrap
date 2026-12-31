@@ -5,18 +5,26 @@ on:
     workflows: [Desktop validation]
     types: [completed]
 
+# Serialize retries for the same Desktop validation run. A retry handler should
+# be short-lived, but this also protects against duplicate completion events.
+concurrency:
+  group: retry-unassigned-runners-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    # Each completed attempt is evaluated independently. A successful retry
+    # stops the chain; an exhausted run is left failed for normal diagnosis.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Run jobs again when no runner was assigned
+      - name: Retry only jobs that never received a runner
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,29 +34,31 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          set -euo pipefail
+
           run="repos/$REPO/actions/runs/$RUN_ID"
-          for attempt in 2 3 4 5 6; do
-            jobs=$(gh api --paginate "$run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | if .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0 then "unassigned" else "failed" end')
-            if [ -z "$jobs" ]; then
-              echo "Every job passed"
+          jobs=$(gh api --paginate "$run/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | if .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0 then "unassigned" else "failed" end] | unique | join("\n")')
+
+          if [[ -z "$jobs" ]]; then
+            echo "No unfinished or failed jobs need a retry."
+            exit 0
+          fi
+
+          if [[ "$jobs" != "unassigned" ]]; then
+            echo "At least one job failed after execution started, or the failure cause is not a confirmed unassigned runner. Leaving the run unchanged."
+            exit 0
+          fi
+
+          # Do not spend capacity retrying a commit that has already been
+          # replaced on the same repository branch.
+          if [[ -n "$HEAD_REPO" && -n "$HEAD_BRANCH" ]]; then
+            current=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha 2>/dev/null || true)
+            if [[ -n "$current" && "$current" != "$HEAD_SHA" ]]; then
+              echo "A newer commit replaced this one; skipping the retry."
               exit 0
             fi
-            if grep -qx failed <<< "$jobs"; then
-              echo "A job failed after it started, leaving the result as it is"
-              exit 0
-            fi
-            current=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha) || current=""
-            if [ -n "$current" ] && [ "$current" != "$HEAD_SHA" ]; then
-              echo "A newer commit replaced this one"
-              exit 0
-            fi
-            echo "No runner was assigned to $(wc -l <<< "$jobs") job(s), starting attempt $attempt"
-            gh api -X POST "$run/rerun-failed-jobs"
-            until [ "$(gh api "$run" --jq '"\(.run_attempt) \(.status)"' || true)" = "$attempt completed" ]; do
-              sleep 60
-            done
-            if [ "$(gh api "$run" --jq .conclusion)" = cancelled ]; then
-              echo "The run was cancelled"
-              exit 0
-            fi
-          done
+          fi
+
+          echo "Only jobs without an assigned runner were found. Requesting a retry of failed jobs for run $RUN_ID."
+          gh api -X POST "$run/rerun-failed-jobs" >/dev/null
+          echo "Retry request accepted. This handler exits now; the next completed attempt will be evaluated by a new workflow_run event."
