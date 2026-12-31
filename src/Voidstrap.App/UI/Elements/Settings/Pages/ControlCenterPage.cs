@@ -307,7 +307,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             });
             AddWindowsSystemToggle(
                 content,
-                _russian ? "Игровой режим Windows" : "Windows Game Mode",
+                _russian ? "Принудительно включить игровой режим Windows" : "Force Windows Game Mode on",
                 _russian
                     ? "Принудительно включает штатный Game Mode. Windows может оптимизировать распределение ресурсов и фоновые задачи во время игры; результат зависит от системы и версии Windows. Прирост FPS не гарантируется."
                     : "Forces the built-in Game Mode on. Windows may optimize resource scheduling and background activity while gaming; results depend on the system and Windows version. No FPS gain is guaranteed.",
@@ -340,7 +340,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
 
             AddWindowsSystemToggle(
                 content,
-                _russian ? "План питания «Высокая производительность»" : "High performance power plan",
+                _russian ? "Принудительно использовать план питания «Высокая производительность»" : "Force High performance power plan",
                 _russian
                     ? "Переключает Windows на встроенный план высокой производительности, если он доступен. Может уменьшить энергосберегающие ограничения, но повышает расход энергии, нагрев и шум вентиляторов; FPS не гарантирован. Исходный план сохраняется и восстанавливается при выключении."
                     : "Switches Windows to its built-in High performance plan when available. It may relax power-saving limits, but increases power use, heat and fan noise; FPS is not guaranteed. The original plan is saved and restored when disabled.",
