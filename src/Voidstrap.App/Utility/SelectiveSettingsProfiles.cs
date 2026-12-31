@@ -326,10 +326,7 @@ internal static class SelectiveSettingsProfiles
                 && !SystemAccent.IsValidCustomColor(text))
                 throw new InvalidDataException("Invalid custom accent color.");
 
-            if (propertyName == "CustomAccentGradient"
-                && !string.IsNullOrWhiteSpace(text)
-                && (text.Count(character => character == ';') > ThemeGradient.MaximumStops
-                    || !SystemAccent.TryParseGradient(text, out _)))
+            if (propertyName == "CustomAccentGradient" && !SystemAccent.IsValidCustomGradient(text))
                 throw new InvalidDataException("Invalid custom accent gradient.");
 
             if (propertyName == "PriorityLimit"
