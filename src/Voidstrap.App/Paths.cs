@@ -557,6 +557,12 @@ internal static class Paths
 
     public static void ResetUserData()
     {
+        if (Voidstrap.Utility.Platform.IsWindows)
+        {
+            // Restore OS-level overrides before deleting the file that remembers their original values.
+            Voidstrap.Utility.WindowsGamingOptimizations.RestoreAll();
+        }
+
         if (Voidstrap.Utility.Platform.UsesLinuxHost)
         {
             ResetLinuxUserData();
