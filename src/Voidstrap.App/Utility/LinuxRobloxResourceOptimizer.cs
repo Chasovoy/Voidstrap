@@ -258,13 +258,6 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 continue;
             }
 
-            HashSet<int> currentThreadIds = currentThreads.Keys.ToHashSet();
-            foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
-            {
-                state.OriginalThreadMasks.Remove(staleThreadId);
-                state.AppliedThreadMasks.Remove(staleThreadId);
-            }
-
             Dictionary<int, byte[]> requestedMasks = [];
             foreach (KeyValuePair<int, byte[]> current in currentThreads)
             {
@@ -338,6 +331,15 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             else if (_affinityApplyFailures.Add(processId))
             {
                 App.Logger.WriteLine(LogIdent, "CPU affinity could not be applied to process " + processId + "; the optimizer will retry");
+            }
+
+            // Keep exited parent-thread snapshots until after newly observed threads
+            // have had a chance to inherit their original mask from those parents.
+            HashSet<int> currentThreadIds = currentThreads.Keys.ToHashSet();
+            foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
+            {
+                state.OriginalThreadMasks.Remove(staleThreadId);
+                state.AppliedThreadMasks.Remove(staleThreadId);
             }
         }
     }
@@ -421,13 +423,6 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             return;
         }
 
-        HashSet<int> currentThreadIds = currentThreads.Keys.ToHashSet();
-        foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
-        {
-            state.OriginalThreadMasks.Remove(staleThreadId);
-            state.AppliedThreadMasks.Remove(staleThreadId);
-        }
-
         if (state.AppliedThreadMasks.Count == 0)
         {
             _affinitiesByPid.Remove(processId);
@@ -459,6 +454,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         HashSet<int> restoredThreads = LinuxSoberResources.ApplyThreadAffinities(restoreMasks);
         foreach (int threadId in restoredThreads)
             state.AppliedThreadMasks.Remove(threadId);
+
+        // Only discard exited parent TIDs after descendants have been restored.
+        foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
+        {
+            state.OriginalThreadMasks.Remove(staleThreadId);
+            state.AppliedThreadMasks.Remove(staleThreadId);
+        }
 
         if (state.AppliedThreadMasks.Count == 0)
         {
