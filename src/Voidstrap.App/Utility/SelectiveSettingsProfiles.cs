@@ -313,10 +313,14 @@ internal static class SelectiveSettingsProfiles
             if (text.Length > maximumLength || text.Any(char.IsControl))
                 throw new InvalidDataException("Invalid text value for setting: " + propertyName);
 
-            if (propertyName == "CustomAccentColor" && !SystemAccent.IsValidCustomColor(text))
+            if (propertyName == "CustomAccentColor"
+                && !string.IsNullOrWhiteSpace(text)
+                && !SystemAccent.IsValidCustomColor(text))
                 throw new InvalidDataException("Invalid custom accent color.");
 
-            if (propertyName == "CustomAccentGradient" && !SystemAccent.TryParseGradient(text, out _))
+            if (propertyName == "CustomAccentGradient"
+                && !string.IsNullOrWhiteSpace(text)
+                && !SystemAccent.TryParseGradient(text, out _))
                 throw new InvalidDataException("Invalid custom accent gradient.");
 
             if (propertyName == "PriorityLimit"
