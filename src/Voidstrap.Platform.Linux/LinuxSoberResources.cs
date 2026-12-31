@@ -394,6 +394,102 @@ public static partial class LinuxSoberResources
 		return Enumerable.Range(0, CpuSetBytes * 8).Where(cpu => (mask[cpu / 8] & (1 << (cpu % 8))) != 0).ToArray();
 	}
 
+	/// <summary>Reads the affinity mask of every current thread in a process.</summary>
+	public static Dictionary<int, byte[]>? TryReadThreadAffinities(int processId)
+	{
+		if (processId <= 0)
+			return null;
+
+		Dictionary<int, byte[]> masks = [];
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			string command =
+				"for entry in /proc/$1/task/*; do "
+				+ "[ -d \"$entry\" ] || continue; "
+				+ "tid=${entry##*/}; "
+				+ "taskset -p \"$tid\" || exit 1; "
+				+ "done";
+			if (!RunHost(["sh", "-c", command, "sh", processId.ToString(CultureInfo.InvariantCulture)], out string output))
+				return null;
+
+			foreach (string raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+			{
+				string line = raw.Trim();
+				int pidStart = line.IndexOf(' ');
+				int pidEnd = line.IndexOf('\'', pidStart + 1);
+				int separator = line.LastIndexOf(':');
+				if (
+					pidStart < 0
+					|| pidEnd <= pidStart + 1
+					|| separator < 0
+					|| !int.TryParse(line.AsSpan(pidStart + 1, pidEnd - pidStart - 1), NumberStyles.None, CultureInfo.InvariantCulture, out int threadId)
+				)
+					continue;
+
+				byte[]? mask = ParseMask(line[(separator + 1)..]);
+				if (mask != null)
+					masks[threadId] = mask;
+			}
+			return masks.Count > 0 ? masks : null;
+		}
+
+		string taskRoot = "/proc/" + processId.ToString(CultureInfo.InvariantCulture) + "/task";
+		try
+		{
+			foreach (string thread in Directory.EnumerateDirectories(taskRoot))
+			{
+				if (!int.TryParse(Path.GetFileName(thread), NumberStyles.None, CultureInfo.InvariantCulture, out int threadId))
+					continue;
+				byte[] mask = new byte[CpuSetBytes];
+				if (sched_getaffinity(threadId, (nuint)mask.Length, mask) == 0)
+					masks[threadId] = mask;
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+		return masks.Count > 0 ? masks : null;
+	}
+
+	/// <summary>Applies an independently captured mask to each specified thread.</summary>
+	public static int ApplyThreadAffinities(IReadOnlyDictionary<int, byte[]> threadMasks)
+	{
+		if (threadMasks.Count == 0)
+			return 0;
+
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			string command =
+				"n=0; "
+				+ "for spec in \"$@\"; do "
+				+ "mask=${spec%%:*}; "
+				+ "tid=${spec#*:}; "
+				+ "if taskset -p \"$mask\" \"$tid\" >/dev/null 2>&1; then n=$((n + 1)); fi; "
+				+ "done; "
+				+ "echo \"$n\"";
+			List<string> arguments = ["sh", "-c", command, "sh"];
+			foreach (KeyValuePair<int, byte[]> pair in threadMasks)
+			{
+				if (pair.Key > 0 && pair.Value.Length > 0)
+					arguments.Add(FormatMask(pair.Value) + ":" + pair.Key.ToString(CultureInfo.InvariantCulture));
+			}
+			return RunHost(arguments, out string output)
+				&& int.TryParse(output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int applied)
+				? applied
+				: 0;
+		}
+
+		int count = 0;
+		foreach (KeyValuePair<int, byte[]> pair in threadMasks)
+		{
+			if (pair.Key > 0 && pair.Value.Length > 0
+				&& sched_setaffinity(pair.Key, (nuint)pair.Value.Length, pair.Value) == 0)
+				count++;
+		}
+		return count;
+	}
+
 	public static int ApplyAffinity(IReadOnlyList<int> processIds, byte[] mask)
 	{
 		if (LinuxFlatpakHost.IsSandboxed)
