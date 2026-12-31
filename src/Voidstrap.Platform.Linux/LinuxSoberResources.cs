@@ -452,7 +452,6 @@ public static partial class LinuxSoberResources
 		return masks.Count > 0 ? masks : null;
 	}
 
-	/// <summary>Applies an independently captured mask to each specified thread.</summary>
 	/// <summary>Applies an independently captured mask to each specified thread and returns the TIDs changed successfully.</summary>
 	public static HashSet<int> ApplyThreadAffinities(IReadOnlyDictionary<int, byte[]> threadMasks)
 	{
