@@ -331,6 +331,19 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 () => WindowsGamingOptimizations.IsHighPerformancePowerPlanActive,
                 WindowsGamingOptimizations.SetHighPerformancePowerPlan
             );
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                AddWindowsSystemToggle(
+                    content,
+                    _russian ? "Оптимизация оконных игр" : "Optimizations for windowed games",
+                    _russian
+                        ? "Для совместимых игр DirectX 10/11 в оконном или безрамочном режиме включает современную Flip Model вместо старого способа вывода кадров. Может уменьшить задержку отображения; в эксклюзивном полноэкранном режиме обычно не влияет. После переключения перезапустите Roblox."
+                        : "For compatible DirectX 10/11 games in windowed or borderless mode, enables the newer Flip Model presentation path instead of the legacy blt model. It can reduce frame latency; it generally does not affect exclusive fullscreen. Restart Roblox after changing it.",
+                    () => WindowsGamingOptimizations.IsWindowedGameOptimizationOverrideActive,
+                    WindowsGamingOptimizations.SetWindowedGameOptimizations
+                );
+            }
         }
 
         content.Children.Add(Section(_russian ? "Загрузки" : "Downloads"));
