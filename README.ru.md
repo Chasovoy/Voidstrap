@@ -7,7 +7,7 @@
 
 Это не официальный выпуск Voidstrap. Проект не связан с Roblox и не одобрен командой upstream.
 
-[English README](README.md) · [Подробно об изменениях форка](FORK.md) · [Исходный проект](https://github.com/KloBraticc/Voidstrap)
+[English README](README.md) · [Подробно об изменениях форка](FORK.md) · [План перехода на Rust](RUST-MIGRATION.md) · [Исходный проект](https://github.com/KloBraticc/Voidstrap)
 
 ## Чем отличается форк
 
@@ -24,12 +24,12 @@
 
 **Релизы форка публикуются отдельно от upstream.** Не следует считать, что загрузка с официальной страницы релизов Voidstrap содержит изменения Chasovoy.
 
-- [Скачать Windows x64 ZIP — extended-1](https://github.com/Chasovoy/Voidstrap/releases/download/extended-1/Voidstrap-Windows-x64.zip)
-- [Контрольная сумма SHA-256](https://github.com/Chasovoy/Voidstrap/releases/download/extended-1/Voidstrap-Windows-x64.zip.sha256)
+- [Скачать Windows x64 ZIP — extended-2](https://github.com/Chasovoy/Voidstrap/releases/download/extended-2/Voidstrap-Windows-x64.zip)
+- [Контрольная сумма SHA-256](https://github.com/Chasovoy/Voidstrap/releases/download/extended-2/Voidstrap-Windows-x64.zip.sha256)
 - [Все релизы форка](https://github.com/Chasovoy/Voidstrap/releases)
 - [Workflow сборки и публикации](https://github.com/Chasovoy/Voidstrap/actions/workflows/extended-release.yml)
 
-Собственный workflow пока рассчитан на **Windows x64**. В репозитории уже опубликован предварительный релиз [extended-1](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-1) от 30 декабря 2026 года. В нём находятся `Voidstrap-Windows-x64.zip` и файл контрольной суммы `.sha256`. Эта сборка создана из коммита `4065087d969dbc40f12f020a7118d52be1029f9f`; в неё ещё не вошло новое интерактивное рабочее пространство Control, которое сейчас проходит проверку. Обычный push создаёт временный Actions artifact. Для создания или обновления публичного GitHub Release сопровождающий вручную запускает **Extended desktop release** во вкладке Actions.
+Собственный workflow пока рассчитан на **Windows x64**. Текущий опубликованный предварительный релиз — [extended-2](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-2), опубликованный 31 декабря 2026 года из коммита `631d8eee3a35bc2fb07207416d89f9119b6e2dc1`. В нём находятся `Voidstrap-Windows-x64.zip` и файл контрольной суммы `.sha256`. Эта сборка содержит состояние ветки `main` на указанном коммите: интерактивный Центр управления, выборочные профили настроек, усиленную защиту распаковки ZIP-архивов управляемых модов и безопасную обработку тайм-аута блокировки хранилища модов. Открытые PR не входят в выпуск, пока не слиты в коммит релиза. Обычный push создаёт временный Actions artifact. Для создания или обновления публичного GitHub Release сопровождающий вручную запускает **Extended desktop release** во вкладке Actions.
 
 Пакет представляет собой ZIP с готовым `Voidstrap.exe`, лицензиями и уведомлениями о сторонних компонентах. Это **не установщик**. Текущая сборка не подписана цифровой подписью и требует [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Проверяйте ZIP по приложенному файлу SHA-256.
 
