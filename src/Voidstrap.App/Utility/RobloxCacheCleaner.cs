@@ -111,7 +111,15 @@ internal static class RobloxCacheCleaner
     {
         try
         {
-            return Directory.Exists(root) ? [.. new DirectoryInfo(root).EnumerateFileSystemInfos(pattern, EveryEntry)] : [];
+            DirectoryInfo directory = new(root);
+            if (!Directory.Exists(root))
+                return [];
+            if (IsReparsePoint(directory))
+            {
+                App.Logger?.WriteLine("RobloxCacheCleaner::Entries", "Leaving a reparse-point cache root untouched: " + root);
+                return [];
+            }
+            return [.. directory.EnumerateFileSystemInfos(pattern, EveryEntry)];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -122,7 +130,7 @@ internal static class RobloxCacheCleaner
 
     private static IEnumerable<string> Leftovers(string root)
     {
-        return Entries(root, "*" + TrashPrefix + "*").OfType<DirectoryInfo>().Where(static folder => !IsLink(folder)).Select(static folder => folder.FullName);
+        return Entries(root, "*" + TrashPrefix + "*").OfType<DirectoryInfo>().Where(static folder => !IsReparsePoint(folder)).Select(static folder => folder.FullName);
     }
 
     private static void SetAside(string root, IEnumerable<FileSystemInfo> entries, List<string> doomed)
@@ -131,7 +139,7 @@ internal static class RobloxCacheCleaner
         bool moved = false;
         foreach (FileSystemInfo entry in entries)
         {
-            if (entry is DirectoryInfo && IsLink(entry))
+            if (entry is DirectoryInfo && IsReparsePoint(entry))
                 continue;
             if (!entry.Name.Contains(TrashPrefix, StringComparison.Ordinal) && TryMove(entry.FullName, trash))
                 moved = true;
@@ -146,6 +154,11 @@ internal static class RobloxCacheCleaner
     {
         if (!Directory.Exists(root))
             return true;
+        if (IsReparsePoint(new DirectoryInfo(root)))
+        {
+            App.Logger?.WriteLine("RobloxCacheCleaner::SetStorageAside", "Leaving a reparse-point Roblox storage root untouched: " + root);
+            return true;
+        }
         doomed.AddRange(Leftovers(root));
         string trash = NewTrash(root);
         if (!TryMoveDatabase(root, trash))
@@ -161,8 +174,8 @@ internal static class RobloxCacheCleaner
                 if (File.Exists(path))
                     entries.Add(new FileInfo(path));
             }
-            else if (IsLink(folder))
-                SetAside(path, Entries(path, "*"), doomed);
+            else if (IsReparsePoint(folder))
+                App.Logger?.WriteLine("RobloxCacheCleaner::SetStorageAside", "Leaving a reparse-point Roblox storage folder untouched: " + path);
             else
                 entries.Add(folder);
         }
@@ -329,7 +342,7 @@ internal static class RobloxCacheCleaner
         }
     }
 
-    private static bool IsLink(FileSystemInfo entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget is not null;
+    private static bool IsReparsePoint(FileSystemInfo entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0;
 
     private static string NewTrash(string root) => Path.Combine(root, TrashPrefix + Guid.NewGuid().ToString("N"));
 }
