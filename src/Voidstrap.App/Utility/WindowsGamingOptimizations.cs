@@ -52,11 +52,32 @@ internal static partial class WindowsGamingOptimizations
 
     private static string StatePath => Path.Combine(Paths.Config, "WindowsGamingOptimizations.json");
 
-    public static bool IsGameModeOverrideActive => Platform.IsWindows && LoadState().GameModeOverrideActive;
+    public static bool IsGameModeOverrideActive
+    {
+        get
+        {
+            lock (Gate)
+                return Platform.IsWindows && LoadState().GameModeOverrideActive;
+        }
+    }
 
-    public static bool IsGameDvrOverrideActive => Platform.IsWindows && LoadState().GameDvrOverrideActive;
+    public static bool IsGameDvrOverrideActive
+    {
+        get
+        {
+            lock (Gate)
+                return Platform.IsWindows && LoadState().GameDvrOverrideActive;
+        }
+    }
 
-    public static bool IsHighPerformancePowerPlanActive => Platform.IsWindows && LoadState().PowerPlanOverrideActive;
+    public static bool IsHighPerformancePowerPlanActive
+    {
+        get
+        {
+            lock (Gate)
+                return Platform.IsWindows && LoadState().PowerPlanOverrideActive;
+        }
+    }
 
     public static void SetGameModeOverride(bool enabled)
     {
@@ -280,6 +301,8 @@ internal static partial class WindowsGamingOptimizations
     private static State LoadState()
     {
         EnsureWindows();
+        if (!Paths.Initialized)
+            throw new InvalidOperationException("Voidstrap storage paths are not initialized");
         string path = StatePath;
         if (!File.Exists(path) && !File.Exists(path + ".bak"))
             return new State();
