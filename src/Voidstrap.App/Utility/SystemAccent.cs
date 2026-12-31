@@ -197,14 +197,18 @@ internal static partial class SystemAccent
         return Color.FromRgb((byte)(red / count), (byte)(green / count), (byte)(blue / count));
     }
 
-    internal static bool TryGetGradient([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient)
+    internal static bool TryGetGradient([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient) =>
+        TryParseGradient(App.Settings?.Prop.CustomAccentGradient, out gradient);
+
+    internal static bool TryParseGradient(string? value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient)
     {
         gradient = null;
-        string? value = App.Settings?.Prop.CustomAccentGradient;
         if (string.IsNullOrWhiteSpace(value))
             return false;
         string[] parts = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length < 3 || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double angle))
+        if (parts.Length < 3
+            || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double angle)
+            || !double.IsFinite(angle))
             return false;
         ThemeGradient parsed = new() { Angle = Math.Clamp(angle, 0, 360) };
         foreach (string part in parts.Skip(1).Take(ThemeGradient.MaximumStops))
@@ -212,7 +216,8 @@ internal static partial class SystemAccent
             int at = part.IndexOf('@');
             if (at < 0
                 || !TryParseColor(part[..at], out Color color)
-                || !double.TryParse(part[(at + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double offset))
+                || !double.TryParse(part[(at + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double offset)
+                || !double.IsFinite(offset))
                 return false;
             parsed.Stops.Add(new ThemeGradientStop { Color = color, Offset = Math.Clamp(offset, 0, 100) / 100.0 });
         }
@@ -221,6 +226,10 @@ internal static partial class SystemAccent
         gradient = parsed;
         return true;
     }
+
+    internal static bool IsValidCustomGradient(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+        || (value.Split(';').Length <= ThemeGradient.MaximumStops + 1 && TryParseGradient(value, out _));
 
     internal static ThemeGradient CreateDefaultGradient()
     {
@@ -253,6 +262,8 @@ internal static partial class SystemAccent
     }
 
     internal static bool TryGetCustomColor(out Color color) => TryParseColor(App.Settings?.Prop.CustomAccentColor, out color);
+
+    internal static bool IsValidCustomColor(string? value) => value == null || TryParseColor(value, out _);
 
     private static bool TryParseColor(string? value, out Color color)
     {

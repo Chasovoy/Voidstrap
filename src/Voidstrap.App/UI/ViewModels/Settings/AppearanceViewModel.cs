@@ -711,28 +711,109 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
         }
     }
 
-    private static void ApplyBackdropToMainWindow()
+    internal static void ApplyBackdropToMainWindow()
     {
         if (Application.Current == null)
-        {
             return;
-        }
+
         foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray())
         {
-            if (window is Voidstrap.UI.Elements.Settings.MainWindow mainWindow)
+            try
             {
-                Voidstrap.UI.WindowBackdrop.ApplyMainWindow(mainWindow);
+                if (window is Voidstrap.UI.Elements.Settings.MainWindow mainWindow)
+                    Voidstrap.UI.WindowBackdrop.ApplyMainWindow(mainWindow);
+                else
+                    Voidstrap.UI.WindowBackdrop.Apply(window);
             }
-            else
+            catch (Exception ex)
             {
-                Voidstrap.UI.WindowBackdrop.Apply(window);
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyBackdropToMainWindow", "Could not update " + window.Title + ": " + ex.Message);
             }
         }
-        foreach (
-            Voidstrap.UI.Elements.ContextMenu.MenuContainer menu in Application.Current.Windows.OfType<Voidstrap.UI.Elements.ContextMenu.MenuContainer>()
-        )
+
+        foreach (Voidstrap.UI.Elements.ContextMenu.MenuContainer menu in Application.Current.Windows.OfType<Voidstrap.UI.Elements.ContextMenu.MenuContainer>())
         {
-            menu.ApplyBackdrop();
+            try
+            {
+                menu.ApplyBackdrop();
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyBackdropToMainWindow", "Could not update a menu backdrop: " + ex.Message);
+            }
+        }
+    }
+
+    internal static void ApplyProfileChanges(
+        Voidstrap.Models.Persistable.AppSettings previous,
+        Voidstrap.Models.Persistable.AppSettings next
+    )
+    {
+        if (Application.Current == null)
+            return;
+
+        bool themeChanged = previous.Theme2 != next.Theme2;
+        bool accentChanged = previous.CustomAccentColor != next.CustomAccentColor
+            || previous.CustomAccentGradient != next.CustomAccentGradient;
+        bool backdropChanged = previous.WindowBackdrop != next.WindowBackdrop;
+
+        void TryApply(string setting, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyProfileChanges", setting + " could not be refreshed: " + ex.Message);
+            }
+        }
+
+        if (themeChanged)
+        {
+            TryApply("Theme", () =>
+            {
+                ThemeTransition.RememberSystemTheme();
+                foreach (
+                    Voidstrap.UI.Elements.Base.WpfUiWindow window in Application.Current.Windows
+                        .OfType<Voidstrap.UI.Elements.Base.WpfUiWindow>()
+                        .ToArray()
+                )
+                    ThemeTransition.Animate(window, window.ApplyTheme);
+            });
+        }
+
+        if (accentChanged)
+        {
+            TryApply("Accent", () =>
+            {
+                Voidstrap.Utility.SystemAccent.Refresh();
+                Voidstrap.UI.WindowBackdrop.InvalidateSurfaceCache();
+            });
+        }
+
+        if (themeChanged || accentChanged || backdropChanged)
+            TryApply("Backdrop", ApplyBackdropToMainWindow);
+
+        if (previous.UiZoomPercent != next.UiZoomPercent)
+            TryApply("UI zoom", Voidstrap.UI.Elements.Settings.MainWindow.ApplyUiZoomToOpenWindows);
+
+        if (previous.WindowCornerStyle != next.WindowCornerStyle)
+            TryApply("Window corners", CornerStyle.ApplyWindowCorners);
+
+        if (previous.UiCornerScale != next.UiCornerScale)
+            TryApply("Control corner scale", CornerStyle.ApplyControlScale);
+
+        if (previous.ClearFont != next.ClearFont)
+            TryApply("Clear font", App.ApplyClearFontToOpenWindows);
+
+        // Refresh Appearance pages so their bindings and cached view-model fields match the new snapshot.
+        foreach (Voidstrap.UI.Elements.Settings.MainWindow window in Application.Current.Windows
+            .OfType<Voidstrap.UI.Elements.Settings.MainWindow>()
+            .Where(window => window.CurrentPageName == nameof(Voidstrap.UI.Elements.Settings.Pages.AppearancePage))
+            .ToArray())
+        {
+            TryApply("Appearance page bindings", window.RefreshCurrentPage);
         }
     }
 
@@ -1062,6 +1143,19 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
             IsReloadingThemes = false;
         }
         SelectedCustomThemeName = App.Settings.Prop.SelectedCustomTheme ?? "";
+
+        // Settings in this category can be changed by profiles while the page remains open.
+        _clearFont = App.Settings.Prop.ClearFont;
+        OnPropertyChanged(nameof(Theme));
+        OnPropertyChanged(nameof(CustomThemeEditorVisibility));
+        OnPropertyChanged(nameof(AccentGradientEnabled));
+        OnPropertyChanged(nameof(AccentGradientDisabled));
+        OnPropertyChanged(nameof(SelectedBackdrop));
+        OnPropertyChanged(nameof(UiZoomPercent));
+        OnPropertyChanged(nameof(WindowCornerStyle));
+        OnPropertyChanged(nameof(UiCornerScale));
+        OnPropertyChanged(nameof(ClearFont));
+
         OnPropertyChanged(nameof(Dialog));
         OnPropertyChanged(nameof(CustomThemesExpanded));
         OnPropertyChanged(nameof(LauncherExtrasEnabled));
