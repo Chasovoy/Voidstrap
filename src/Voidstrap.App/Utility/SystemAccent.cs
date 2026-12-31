@@ -206,7 +206,7 @@ internal static partial class SystemAccent
         if (string.IsNullOrWhiteSpace(value))
             return false;
         string[] parts = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length < 3 || parts.Length > ThemeGradient.MaximumStops + 1
+        if (parts.Length < 3
             || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double angle)
             || !double.IsFinite(angle))
             return false;
