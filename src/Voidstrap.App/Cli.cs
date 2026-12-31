@@ -55,7 +55,7 @@ internal static partial class Cli
 		  settings fix [--confirm]    Preview or apply safe settings fixes
 		  settings apply <preset>     Apply a preset and save it
 		                              Repair requires --confirm
-		  windows hags enable|disable Configure Hardware-Accelerated GPU Scheduling (admin; restart required)
+		  windows hags enable|disable|default Configure Hardware-Accelerated GPU Scheduling (admin; restart required)
 		  uninstall                   Uninstall Voidstrap
 		""";
 
@@ -367,20 +367,29 @@ internal static partial class Cli
             args.Length != 2
             || !args[0].Equals("hags", StringComparison.OrdinalIgnoreCase)
             || !(args[1].Equals("enable", StringComparison.OrdinalIgnoreCase)
-                || args[1].Equals("disable", StringComparison.OrdinalIgnoreCase))
+                || args[1].Equals("disable", StringComparison.OrdinalIgnoreCase)
+                || args[1].Equals("default", StringComparison.OrdinalIgnoreCase))
         )
         {
-            Console.Error.WriteLine("Usage: Voidstrap cli windows hags enable|disable");
+            Console.Error.WriteLine("Usage: Voidstrap cli windows hags enable|disable|default");
             return 2;
         }
 
-        bool enabled = args[1].Equals("enable", StringComparison.OrdinalIgnoreCase);
+        string mode = args[1].ToLowerInvariant();
         try
         {
-            Voidstrap.Utility.WindowsGamingOptimizations.SetHagsOverride(enabled);
-            string message = enabled
-                ? "HAGS was configured. Restart Windows for the driver to apply the change; support depends on the GPU and driver."
-                : "The original HAGS registry value was restored. Restart Windows for the driver to apply the change.";
+            Voidstrap.Utility.WindowsGamingOptimizations.SetHagsMode(mode switch
+            {
+                "enable" => 2,
+                "disable" => 1,
+                _ => 0
+            });
+            string message = mode switch
+            {
+                "enable" => "HAGS was configured as enabled. Restart Windows for the driver to apply the change; support depends on the GPU and driver.",
+                "disable" => "HAGS was configured as disabled. Restart Windows for the driver to apply the change.",
+                _ => "The original HAGS registry value was restored. Restart Windows for the driver to apply the change."
+            };
             Console.WriteLine(message);
             App.Logger.WriteLine("Cli::Windows", message);
             return 0;
