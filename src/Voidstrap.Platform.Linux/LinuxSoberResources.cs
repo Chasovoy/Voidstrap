@@ -341,6 +341,93 @@ public static partial class LinuxSoberResources
 		}
 	}
 
+	private static string? GetCgroupPropertyFile(string property) => property switch
+	{
+		"CPUWeight" => "cpu.weight",
+		"IOWeight" => "io.weight",
+		"MemoryHigh" => "memory.high",
+		_ => null,
+	};
+
+	/// <summary>Reads the original cgroup v2 values used by the resource optimizer.</summary>
+	public static Dictionary<string, string> ReadProperties(
+		LinuxSoberScope scope,
+		IReadOnlyList<string> propertyNames,
+		out List<string> failures
+	)
+	{
+		Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
+		failures = [];
+
+		List<(string Property, string Path)> requested = [];
+		foreach (string property in propertyNames)
+		{
+			string? fileName = GetCgroupPropertyFile(property);
+			if (fileName == null)
+			{
+				failures.Add(property + ": unsupported cgroup property");
+				continue;
+			}
+			requested.Add((property, Path.Combine(scope.CgroupDirectory, fileName)));
+		}
+
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			if (requested.Count == 0)
+				return values;
+
+			string command =
+				"while [ \"$#\" -gt 1 ]; do "
+				+ "property=\"$1\"; file=\"$2\"; shift 2; "
+				+ "if [ -r \"$file\" ]; then "
+				+ "value=$(cat \"$file\") || exit 1; "
+				+ "printf '%s=%s\\n' \"$property\" \"$value\"; "
+				+ "else printf '%s=__UNREADABLE__\\n' \"$property\"; fi; "
+				+ "done";
+			List<string> arguments = ["sh", "-c", command, "sh"];
+			foreach ((string property, string file) in requested)
+			{
+				arguments.Add(property);
+				arguments.Add(file);
+			}
+
+			if (!RunHost(arguments, out string output))
+			{
+				failures.Add("host cgroup properties could not be read: " + output);
+				return values;
+			}
+
+			foreach (string raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+			{
+				int separator = raw.IndexOf('=');
+				if (separator <= 0)
+					continue;
+				string property = raw[..separator];
+				string value = raw[(separator + 1)..].Trim();
+				if (value == "__UNREADABLE__")
+				{
+					failures.Add(property + ": cgroup file could not be read");
+					continue;
+				}
+				values[property] = value;
+			}
+			return values;
+		}
+
+		foreach ((string property, string file) in requested)
+		{
+			try
+			{
+				values[property] = File.ReadAllText(file).Trim();
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				failures.Add(property + ": " + ex.Message);
+			}
+		}
+		return values;
+	}
+
 	public static byte[]? TryReadAffinity(int processId)
 	{
 		if (LinuxFlatpakHost.IsSandboxed)
