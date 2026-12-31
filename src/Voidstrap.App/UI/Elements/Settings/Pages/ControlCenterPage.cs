@@ -323,14 +323,19 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 () => WindowsGamingOptimizations.IsGameDvrOverrideActive,
                 WindowsGamingOptimizations.SetBackgroundRecordingDisabled
             );
-            AddWindowsSystemToggle(
+            AddWindowsSystemChoice(
                 content,
                 _russian ? "Аппаратное планирование GPU (HAGS)" : "Hardware-accelerated GPU scheduling (HAGS)",
                 _russian
-                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Иногда это уменьшает накладные расходы или задержку, но результат зависит от GPU/драйвера и может ухудшить производительность. Требуются права администратора и перезагрузка Windows. Галочка показывает только заданное Voidstrap значение, а не подтверждённую поддержку или активность HAGS."
-                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. It may reduce overhead or latency in some systems, but results vary and performance can regress. Administrator approval and a Windows restart are required. The toggle shows the value requested by Voidstrap, not verified GPU support or active HAGS.",
-                () => WindowsGamingOptimizations.IsHagsOverrideActive,
-                WindowsGamingOptimizations.SetHagsOverrideAsync
+                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Результат зависит от GPU/драйвера и может ухудшить производительность. Нужны права администратора и перезагрузка Windows. Текущее значение не подтверждает, что видеокарта поддерживает HAGS."
+                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. Results depend on the GPU and driver and performance can regress. Administrator approval and a Windows restart are required. The configured value does not prove that the GPU supports HAGS.",
+                () => WindowsGamingOptimizations.HagsSelection,
+                [
+                    new TextChoice("Default", _russian ? "Windows по умолчанию (восстановить исходное)" : "Windows default (restore original)"),
+                    new TextChoice("Enabled", _russian ? "Включено" : "Enabled"),
+                    new TextChoice("Disabled", _russian ? "Выключено" : "Disabled"),
+                ],
+                WindowsGamingOptimizations.SetHagsModeAsync
             );
 
             AddWindowsSystemToggle(
@@ -525,6 +530,70 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         value
             ? (_russian ? "Включено" : "On")
             : (_russian ? "Выключено" : "Off");
+
+    private void AddWindowsSystemChoice(
+        Panel parent,
+        string header,
+        string description,
+        Func<string> read,
+        IEnumerable<TextChoice> values,
+        Func<string, Task> write
+    )
+    {
+        List<TextChoice> options = values.ToList();
+        string current = read();
+        TextChoice selected = options.First(choice => choice.Value.Equals(current, StringComparison.OrdinalIgnoreCase));
+        ComboBox combo = new()
+        {
+            ItemsSource = options,
+            DisplayMemberPath = nameof(TextChoice.Label),
+            SelectedItem = selected,
+            MinWidth = 210,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        async Task ChangeAsync()
+        {
+            if (_updatingControls || combo.SelectedItem is not TextChoice choice
+                || choice.Value.Equals(read(), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            combo.IsEnabled = false;
+            try
+            {
+                await write(choice.Value);
+                Refresh();
+            }
+            catch (Exception exception)
+            {
+                _status.Text = (_russian ? "Не удалось изменить настройку Windows: " : "Could not change the Windows setting: ")
+                    + exception.Message;
+                _updatingControls = true;
+                try
+                {
+                    string currentValue = read();
+                    combo.SelectedItem = options.First(option => option.Value.Equals(currentValue, StringComparison.OrdinalIgnoreCase));
+                }
+                catch
+                {
+                    combo.SelectedIndex = 0;
+                }
+                finally
+                {
+                    _updatingControls = false;
+                    combo.IsEnabled = true;
+                }
+            }
+        }
+
+        combo.SelectionChanged += async (_, _) => await ChangeAsync();
+        parent.Children.Add(new OptionControl
+        {
+            Header = header,
+            Description = description,
+            InnerContent = combo,
+        });
+    }
 
     private void AddWindowsSystemToggle(
         Panel parent,
