@@ -1,0 +1,60 @@
+name: Clean up legacy retry waiters
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/retry-unassigned-runners.yml
+
+permissions: {}
+
+jobs:
+  cancel-legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel retry waiters created before the event-driven fix
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CUTOFF: ${{ github.event.head_commit.timestamp }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$CUTOFF" ]]; then
+            echo "Missing commit timestamp; refusing to cancel workflow runs."
+            exit 1
+          fi
+          cutoff_epoch=$(date -u -d "$CUTOFF" +%s)
+
+          workflow="repos/$REPO/actions/workflows/retry-unassigned-runners.yml/runs"
+          runs=$(gh api --paginate "$workflow?per_page=100" --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress") | [.id, .created_at] | @tsv')
+
+          if [[ -z "$runs" ]]; then
+            echo "No legacy retry runs are queued or in progress."
+            exit 0
+          fi
+
+          cancelled=0
+          failed=0
+          while IFS=$'\t' read -r run_id created_at; do
+            [[ -n "$run_id" ]] || continue
+            created_epoch=$(date -u -d "$created_at" +%s)
+
+            # Only cancel runs created before this main-branch commit. A new
+            # event-driven retry handler started after the commit is untouched.
+            if (( created_epoch < cutoff_epoch )); then
+              echo "Cancelling legacy retry run $run_id (created $created_at)."
+              if gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" >/dev/null; then
+                cancelled=$((cancelled + 1))
+              else
+                echo "Warning: could not cancel legacy run $run_id."
+                failed=$((failed + 1))
+              fi
+            fi
+          done <<< "$runs"
+
+          echo "Cancelled $cancelled legacy retry run(s); $failed cancellation(s) failed."
