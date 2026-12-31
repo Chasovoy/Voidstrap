@@ -299,8 +299,8 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             content.Children.Add(new TextBlock
             {
                 Text = _russian
-                    ? "Эти переключатели меняют параметры Windows только для текущего пользователя. Они могут уменьшить фоновую нагрузку в отдельных конфигурациях, но не гарантируют прирост FPS. При выключении Voidstrap возвращает сохранённые исходные значения."
-                    : "These switches change Windows settings for the current user only. They may reduce background overhead in some configurations, but do not guarantee higher FPS. Turning a switch off restores the saved original value.",
+                    ? "Большинство параметров действуют только для текущего пользователя; HAGS меняет системную настройку Windows и требует подтверждения администратора. Некоторые изменения применяются после перезапуска Windows или Roblox. Они могут уменьшить фоновую нагрузку в отдельных конфигурациях, но не гарантируют прирост FPS. При выключении Voidstrap возвращает сохранённые исходные значения."
+                    : "Most settings apply only to the current user; HAGS changes a system-wide Windows setting and requires administrator approval. Some changes take effect after restarting Windows or Roblox. They may reduce background overhead in some configurations, but do not guarantee higher FPS. Turning a switch off restores the saved original value.",
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.8,
                 Margin = new Thickness(0, 0, 0, 8),
