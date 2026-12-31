@@ -79,8 +79,16 @@ public sealed class SelectiveProfilesWindow : Window
         importRow.Children.Add(MakeButton(_russian ? "Импорт JSON" : "Import JSON", ImportProfile));
         Button folder = MakeButton(_russian ? "Открыть папку" : "Open folder", (_, _) =>
         {
-            Directory.CreateDirectory(SelectiveSettingsProfiles.DirectoryPath);
-            PlatformShell.TryOpenFolder(SelectiveSettingsProfiles.DirectoryPath);
+            try
+            {
+                Directory.CreateDirectory(SelectiveSettingsProfiles.DirectoryPath);
+                if (!PlatformShell.TryOpenFolder(SelectiveSettingsProfiles.DirectoryPath))
+                    ShowError(new IOException("The profile folder could not be opened."));
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex);
+            }
         });
         folder.Margin = new Thickness(8, 0, 0, 0);
         importRow.Children.Add(folder);
