@@ -47,6 +47,7 @@ internal static partial class WindowsGamingOptimizations
         public List<string> WindowedGameOptimizationOriginalEntries { get; set; } = [];
 
         public bool HagsOverrideActive { get; set; }
+        public int HagsConfiguredMode { get; set; }
         public bool HagsOriginalValueExists { get; set; }
         public int HagsOriginalValue { get; set; }
     }
@@ -103,12 +104,21 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
-    public static bool IsHagsOverrideActive
+    public static string HagsSelection
     {
         get
         {
             lock (Gate)
-                return Platform.IsWindows && LoadState().HagsOverrideActive;
+            {
+                if (!Platform.IsWindows)
+                    return "Default";
+                State state = LoadState();
+                return !state.HagsOverrideActive
+                    ? "Default"
+                    : state.HagsConfiguredMode == 2 ? "Enabled"
+                    : state.HagsConfiguredMode == 1 ? "Disabled"
+                    : "Default";
+            }
         }
     }
 
@@ -120,7 +130,7 @@ internal static partial class WindowsGamingOptimizations
         TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
         TryRestore(() => SetHighPerformancePowerPlan(false), failures);
         TryRestore(() => SetWindowedGameOptimizations(false), failures);
-        TryRestore(() => SetHagsOverride(false), failures);
+        TryRestore(() => SetHagsMode(0), failures);
         if (failures.Count > 0)
             throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
     }
@@ -372,12 +382,26 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
-    public static async Task SetHagsOverrideAsync(bool enabled)
+    public static async Task SetHagsModeAsync(string mode)
     {
         EnsureWindows();
+        int targetMode = mode.Trim().ToLowerInvariant() switch
+        {
+            "default" => 0,
+            "disabled" => 1,
+            "enabled" => 2,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), "HAGS mode must be Default, Disabled, or Enabled.")
+        };
+
         if (!ProcessElevation.IsAdministrator())
         {
-            using Process? elevated = ProcessElevation.StartElevated(["cli", "windows", "hags", enabled ? "enable" : "disable"]);
+            string targetName = targetMode switch
+            {
+                0 => "default",
+                1 => "disable",
+                _ => "enable"
+            };
+            using Process? elevated = ProcessElevation.StartElevated(["cli", "windows", "hags", targetName]);
             if (elevated == null)
                 throw new OperationCanceledException("Administrator approval was cancelled.");
             await elevated.WaitForExitAsync().ConfigureAwait(false);
@@ -386,72 +410,88 @@ internal static partial class WindowsGamingOptimizations
             return;
         }
 
-        SetHagsOverride(enabled);
+        SetHagsMode(targetMode);
     }
 
-    public static void SetHagsOverride(bool enabled)
+    public static void SetHagsMode(int targetMode)
     {
         lock (Gate)
         {
             EnsureWindows();
             if (!ProcessElevation.IsAdministrator())
                 throw new UnauthorizedAccessException("Changing Hardware-Accelerated GPU Scheduling requires administrator permissions.");
+            if (targetMode is < 0 or > 2)
+                throw new ArgumentOutOfRangeException(nameof(targetMode));
 
             const string keyPath = @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
             const string valueName = "HwSchMode";
             State state = LoadState();
-            if (state.HagsOverrideActive == enabled)
-                return;
 
-            if (enabled)
+            if (targetMode == 0)
             {
-                RegistrySnapshot original = ReadDword(RegistryHive.LocalMachine, keyPath, valueName);
-                state.HagsOriginalValueExists = original.Exists;
-                state.HagsOriginalValue = original.Value;
-                state.HagsOverrideActive = true;
+                if (!state.HagsOverrideActive)
+                    return;
+                RestoreDword(
+                    RegistryHive.LocalMachine,
+                    keyPath,
+                    valueName,
+                    new RegistrySnapshot(state.HagsOriginalValueExists, state.HagsOriginalValue)
+                );
+                state.HagsOverrideActive = false;
+                state.HagsConfiguredMode = 0;
+                state.HagsOriginalValueExists = false;
+                state.HagsOriginalValue = 0;
                 SaveState(state);
-                try
-                {
-                    WriteDword(RegistryHive.LocalMachine, keyPath, valueName, 2);
-                }
-                catch (Exception applyFailure)
-                {
-                    RollbackHags(state, original, applyFailure);
-                    throw;
-                }
                 return;
             }
 
-            RestoreDword(RegistryHive.LocalMachine, keyPath, valueName, new RegistrySnapshot(state.HagsOriginalValueExists, state.HagsOriginalValue));
-            state.HagsOverrideActive = false;
-            state.HagsOriginalValueExists = false;
-            state.HagsOriginalValue = 0;
+            RegistrySnapshot original = state.HagsOverrideActive
+                ? new RegistrySnapshot(state.HagsOriginalValueExists, state.HagsOriginalValue)
+                : ReadDword(RegistryHive.LocalMachine, keyPath, valueName);
+            int previousConfiguredMode = state.HagsConfiguredMode;
+            bool hadOverride = state.HagsOverrideActive;
+            if (!hadOverride)
+            {
+                state.HagsOriginalValueExists = original.Exists;
+                state.HagsOriginalValue = original.Value;
+            }
+            state.HagsOverrideActive = true;
+            state.HagsConfiguredMode = targetMode;
             SaveState(state);
-        }
-    }
 
-    private static void RollbackHags(State state, RegistrySnapshot original, Exception applyFailure)
-    {
-        try
-        {
-            RestoreDword(
-                RegistryHive.LocalMachine,
-                @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
-                "HwSchMode",
-                original
-            );
-            state.HagsOverrideActive = false;
-            state.HagsOriginalValueExists = false;
-            state.HagsOriginalValue = 0;
-            SaveState(state);
-        }
-        catch (Exception rollbackFailure)
-        {
-            throw new AggregateException(
-                "HAGS could not be configured, and the original system setting could not be restored. The saved override state was kept for retry.",
-                applyFailure,
-                rollbackFailure
-            );
+            try
+            {
+                WriteDword(RegistryHive.LocalMachine, keyPath, valueName, targetMode);
+            }
+            catch (Exception applyFailure)
+            {
+                try
+                {
+                    if (hadOverride)
+                    {
+                        WriteDword(RegistryHive.LocalMachine, keyPath, valueName, previousConfiguredMode);
+                        state.HagsConfiguredMode = previousConfiguredMode;
+                    }
+                    else
+                    {
+                        RestoreDword(RegistryHive.LocalMachine, keyPath, valueName, original);
+                        state.HagsOverrideActive = false;
+                        state.HagsConfiguredMode = 0;
+                        state.HagsOriginalValueExists = false;
+                        state.HagsOriginalValue = 0;
+                    }
+                    SaveState(state);
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new AggregateException(
+                        "HAGS could not be configured, and the previous system setting could not be restored. The saved override state was kept for retry.",
+                        applyFailure,
+                        rollbackFailure
+                    );
+                }
+                throw;
+            }
         }
     }
 
