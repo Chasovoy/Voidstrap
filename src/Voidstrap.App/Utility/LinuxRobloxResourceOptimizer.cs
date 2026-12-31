@@ -60,7 +60,11 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private bool _trimmed;
 
-    private bool _ioPriorityApplied;
+    private readonly Dictionary<int, int> _originalIoPriorities = [];
+
+    private readonly HashSet<int> _ioPriorityCaptureFailures = [];
+
+    private readonly HashSet<int> _ioPriorityRestoreFailures = [];
 
     private string? _lastFailure;
 
@@ -125,17 +129,10 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             }
 
             IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
+            ApplyIoPriorityForProcesses(directPids, mocktailPowerBoost);
             if (directPids.Count > 0)
             {
                 ApplyCpuLimitForProcesses(settings, directPids);
-                if (mocktailPowerBoost && !_ioPriorityApplied)
-                {
-                    if (LinuxSoberResources.TrySetBestEffortIoPriority(directPids, 0))
-                    {
-                        _ioPriorityApplied = true;
-                        App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority to best effort class 0");
-                    }
-                }
                 return;
             }
 
@@ -179,16 +176,104 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         ApplyScopeProperties(scope, settings, weight, mocktailPowerBoost, focused);
 
         IReadOnlyList<int> scopePids = LinuxSoberResources.GetProcessIds(scope);
-        if (mocktailPowerBoost && !_ioPriorityApplied && scopePids.Count > 0)
-        {
-            if (LinuxSoberResources.TrySetBestEffortIoPriority(scopePids, 0))
-            {
-                _ioPriorityApplied = true;
-                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority to best effort class 0");
-            }
-        }
+        ApplyIoPriorityForProcesses(scopePids, mocktailPowerBoost);
         ApplyCpuLimitForProcesses(settings, scopePids);
         ApplyTrim(settings, focused, scope);
+    }
+
+    private void ApplyIoPriorityForProcesses(IReadOnlyList<int> processIds, bool boost)
+    {
+        HashSet<int> activePids = processIds.Where(pid => pid > 0).ToHashSet();
+        foreach (int stalePid in _originalIoPriorities.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+            RestoreIoPriorityForProcess(stalePid);
+
+        int desired = (2 << 13); // Best-effort class, priority 0.
+        foreach (int processId in activePids)
+        {
+            if (!boost)
+            {
+                RestoreIoPriorityForProcess(processId);
+                continue;
+            }
+
+            if (_originalIoPriorities.ContainsKey(processId))
+                continue;
+
+            if (!LinuxSoberResources.TryGetIoPriority(processId, out int original))
+            {
+                if (_ioPriorityCaptureFailures.Add(processId))
+                    App.Logger.WriteLine(
+                        LogIdent,
+                        "Mocktail I/O priority boost skipped for process " + processId + " because its original priority could not be read"
+                    );
+                continue;
+            }
+
+            _ioPriorityCaptureFailures.Remove(processId);
+            if (original == desired)
+                continue;
+
+            if (LinuxSoberResources.TrySetIoPriority(processId, desired))
+            {
+                _originalIoPriorities[processId] = original;
+                _ioPriorityRestoreFailures.Remove(processId);
+                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " to best effort class 0");
+            }
+            else if (_ioPriorityCaptureFailures.Add(processId))
+            {
+                App.Logger.WriteLine(LogIdent, "Mocktail I/O priority could not be raised for process " + processId + "; the optimizer will retry");
+            }
+        }
+    }
+
+    private void RestoreIoPriorityForProcess(int processId)
+    {
+        if (!_originalIoPriorities.TryGetValue(processId, out int original))
+            return;
+
+        if (!ProcessScan.IsAlive(processId))
+        {
+            _originalIoPriorities.Remove(processId);
+            _ioPriorityRestoreFailures.Remove(processId);
+            return;
+        }
+
+        if (LinuxSoberResources.TrySetIoPriority(processId, original))
+        {
+            _originalIoPriorities.Remove(processId);
+            _ioPriorityRestoreFailures.Remove(processId);
+            App.Logger.WriteLine(LogIdent, "Restored original I/O priority for process " + processId);
+        }
+        else if (_ioPriorityRestoreFailures.Add(processId))
+        {
+            App.Logger.WriteLine(LogIdent, "Original I/O priority could not be restored for process " + processId + "; restoration will be retried");
+        }
+    }
+
+    private void RestoreIoPriorities()
+    {
+        foreach (int processId in _originalIoPriorities.Keys.ToArray())
+            RestoreIoPriorityForProcess(processId);
+    }
+
+    private void RestoreIoPrioritiesBeforeShutdown()
+    {
+        RestoreIoPriorities();
+        for (int attempt = 0; _originalIoPriorities.Count > 0 && attempt < 2; attempt++)
+        {
+            Thread.Sleep(200);
+            RestoreIoPriorities();
+        }
+
+        if (_originalIoPriorities.Count > 0)
+        {
+            App.Logger.WriteLine(
+                LogIdent,
+                "Original I/O priority could not be restored for "
+                    + _originalIoPriorities.Count
+                    + " process(es); their last I/O priority may remain until those processes exit"
+            );
+        }
     }
 
     private void CaptureOriginalScopeProperties(LinuxSoberScope scope)
@@ -663,6 +748,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
     {
         RestoreScopePropertiesBeforeShutdown();
         RestoreAffinityBeforeShutdown();
+        RestoreIoPrioritiesBeforeShutdown();
         ResetApplied();
     }
 
@@ -672,7 +758,8 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         _affinityApplyFailures.Clear();
         _unfocusedSince = 0;
         _trimmed = false;
-        _ioPriorityApplied = false;
+        _ioPriorityCaptureFailures.Clear();
+        _ioPriorityRestoreFailures.Clear();
     }
 
     private static bool IsFocused()
