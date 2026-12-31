@@ -327,8 +327,8 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 content,
                 _russian ? "Аппаратное планирование GPU (HAGS)" : "Hardware-accelerated GPU scheduling (HAGS)",
                 _russian
-                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Результат зависит от GPU/драйвера и может ухудшить производительность. Нужны права администратора и перезагрузка Windows. Текущее значение не подтверждает, что видеокарта поддерживает HAGS."
-                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. Results depend on the GPU and driver and performance can regress. Administrator approval and a Windows restart are required. The configured value does not prove that the GPU supports HAGS.",
+                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Результат зависит от GPU/драйвера и может ухудшить производительность. Нужны права администратора и перезагрузка Windows. Текущее значение не подтверждает поддержку HAGS. Настраивайте его только из одной учётной записи Windows: исходное значение хранится в профиле Voidstrap, поэтому параллельное управление из разных аккаунтов может конфликтовать."
+                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. Results depend on the GPU and driver and performance can regress. Administrator approval and a Windows restart are required. The configured value does not prove HAGS support. Manage it from one Windows account only: the original value is stored in that account's Voidstrap profile, so simultaneous changes from multiple accounts can conflict.",
                 () => WindowsGamingOptimizations.HagsSelection,
                 [
                     new TextChoice("Default", _russian ? "Исходное значение Windows (без переопределения)" : "Original Windows setting (no override)"),
