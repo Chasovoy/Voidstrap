@@ -60,7 +60,14 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private bool _trimmed;
 
-    private readonly Dictionary<int, int> _originalIoPriorities = [];
+    private sealed class IoPriorityState
+    {
+        public int Original { get; set; }
+
+        public int Applied { get; set; }
+    }
+
+    private readonly Dictionary<int, Dictionary<int, IoPriorityState>> _ioPrioritiesByProcess = [];
 
     private readonly HashSet<int> _ioPriorityApplyFailures = [];
 
@@ -186,7 +193,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
     private void ApplyIoPriorityForProcesses(IReadOnlyList<int> processIds, bool boost)
     {
         HashSet<int> activePids = processIds.Where(pid => pid > 0).ToHashSet();
-        foreach (int stalePid in _originalIoPriorities.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+        foreach (int stalePid in _ioPrioritiesByProcess.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
             RestoreIoPriorityForProcess(stalePid);
 
         int desired = (2 << 13); // Best-effort class, priority 0.
@@ -198,85 +205,148 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 continue;
             }
 
-            if (_originalIoPriorities.ContainsKey(processId))
+            IReadOnlyList<int> threadIds = LinuxSoberResources.GetThreadIds(processId);
+            if (threadIds.Count == 0)
                 continue;
 
-            if (!LinuxSoberResources.TryGetIoPriority(processId, out int original))
+            if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
             {
-                if (_ioPriorityApplyFailures.Add(processId))
+                tracked = [];
+                _ioPrioritiesByProcess[processId] = tracked;
+            }
+
+            HashSet<int> activeTids = threadIds.ToHashSet();
+            foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
+                tracked.Remove(staleTid);
+
+            foreach (int threadId in activeTids)
+            {
+                if (tracked.TryGetValue(threadId, out IoPriorityState? appliedState))
+                {
+                    if (!LinuxSoberResources.TryGetIoPriority(threadId, out int current))
+                        continue;
+
+                    if (current == appliedState.Applied)
+                        continue;
+
+                    // Another scheduler changed this task after Voidstrap. Do not
+                    // overwrite that change or restore a stale value later.
+                    tracked.Remove(threadId);
+                }
+
+                if (!LinuxSoberResources.TryGetIoPriority(threadId, out int original))
+                {
+                    if (_ioPriorityApplyFailures.Add(processId))
+                        App.Logger.WriteLine(
+                            LogIdent,
+                            "Mocktail I/O priority boost skipped for process " + processId + " because an original thread priority could not be read"
+                        );
+                    continue;
+                }
+
+                if (original == desired)
+                {
+                    _ioPriorityApplyFailures.Remove(processId);
+                    continue;
+                }
+
+                if (LinuxSoberResources.TrySetIoPriority(threadId, desired))
+                {
+                    tracked[threadId] = new IoPriorityState
+                    {
+                        Original = original,
+                        Applied = desired
+                    };
+                    _ioPriorityApplyFailures.Remove(processId);
+                    _ioPriorityRestoreFailures.Remove(processId);
+                }
+                else if (_ioPriorityApplyFailures.Add(processId))
+                {
                     App.Logger.WriteLine(
                         LogIdent,
-                        "Mocktail I/O priority boost skipped for process " + processId + " because its original priority could not be read"
+                        "Mocktail I/O priority could not be raised for process " + processId + "; the optimizer will retry"
                     );
-                continue;
+                }
             }
 
-            if (original == desired)
-            {
-                _ioPriorityApplyFailures.Remove(processId);
-                continue;
-            }
-
-            if (LinuxSoberResources.TrySetIoPriority(processId, desired))
-            {
-                _originalIoPriorities[processId] = original;
-                _ioPriorityApplyFailures.Remove(processId);
-                _ioPriorityRestoreFailures.Remove(processId);
-                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " to best effort class 0");
-            }
-            else if (_ioPriorityApplyFailures.Add(processId))
-            {
-                App.Logger.WriteLine(LogIdent, "Mocktail I/O priority could not be raised for process " + processId + "; the optimizer will retry");
-            }
+            if (tracked.Count == 0)
+                _ioPrioritiesByProcess.Remove(processId);
+            else if (tracked.Values.Any(value => value.Applied == desired))
+                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " threads to best-effort class 0");
         }
     }
 
     private void RestoreIoPriorityForProcess(int processId)
     {
-        if (!_originalIoPriorities.TryGetValue(processId, out int original))
+        if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
             return;
 
         if (!ProcessScan.IsAlive(processId))
         {
-            _originalIoPriorities.Remove(processId);
+            _ioPrioritiesByProcess.Remove(processId);
             _ioPriorityRestoreFailures.Remove(processId);
             return;
         }
 
-        if (LinuxSoberResources.TrySetIoPriority(processId, original))
+        HashSet<int> activeTids = LinuxSoberResources.GetThreadIds(processId).ToHashSet();
+        foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
+            tracked.Remove(staleTid);
+
+        foreach (KeyValuePair<int, IoPriorityState> entry in tracked.ToArray())
         {
-            _originalIoPriorities.Remove(processId);
+            int threadId = entry.Key;
+            IoPriorityState state = entry.Value;
+            if (!LinuxSoberResources.TryGetIoPriority(threadId, out int current))
+                continue;
+
+            if (current != state.Applied)
+            {
+                // A later tool changed this task; preserve its new value.
+                tracked.Remove(threadId);
+                continue;
+            }
+
+            if (LinuxSoberResources.TrySetIoPriority(threadId, state.Original))
+                tracked.Remove(threadId);
+        }
+
+        if (tracked.Count == 0)
+        {
+            _ioPrioritiesByProcess.Remove(processId);
             _ioPriorityRestoreFailures.Remove(processId);
-            App.Logger.WriteLine(LogIdent, "Restored original I/O priority for process " + processId);
+            App.Logger.WriteLine(LogIdent, "Restored original I/O priority for process " + processId + " threads");
         }
         else if (_ioPriorityRestoreFailures.Add(processId))
         {
-            App.Logger.WriteLine(LogIdent, "Original I/O priority could not be restored for process " + processId + "; restoration will be retried");
+            App.Logger.WriteLine(
+                LogIdent,
+                "Original I/O priority could not be restored for some threads in process " + processId + "; restoration will be retried"
+            );
         }
     }
 
     private void RestoreIoPriorities()
     {
-        foreach (int processId in _originalIoPriorities.Keys.ToArray())
+        foreach (int processId in _ioPrioritiesByProcess.Keys.ToArray())
             RestoreIoPriorityForProcess(processId);
     }
 
     private void RestoreIoPrioritiesBeforeShutdown()
     {
         RestoreIoPriorities();
-        for (int attempt = 0; _originalIoPriorities.Count > 0 && attempt < 2; attempt++)
+        for (int attempt = 0; _ioPrioritiesByProcess.Count > 0 && attempt < 2; attempt++)
         {
             Thread.Sleep(200);
             RestoreIoPriorities();
         }
 
-        if (_originalIoPriorities.Count > 0)
+        if (_ioPrioritiesByProcess.Count > 0)
         {
             App.Logger.WriteLine(
                 LogIdent,
                 "Original I/O priority could not be restored for "
-                    + _originalIoPriorities.Count
-                    + " process(es); their last I/O priority may remain until those processes exit"
+                    + _ioPrioritiesByProcess.Count
+                    + " process(es); their remaining thread priorities may persist until those tasks exit"
             );
         }
     }
