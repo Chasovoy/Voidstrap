@@ -212,7 +212,7 @@ internal static class SelectiveSettingsProfiles
             throw new InvalidDataException("The profile contains invalid or duplicate categories.");
 
         HashSet<string> allowed = new(GetPropertyNames(categories), StringComparer.Ordinal);
-        if (profile.Values.Count == 0 || profile.Values.Keys.Any(key => !allowed.Contains(key)))
+        if (profile.Values.Count != allowed.Count || profile.Values.Keys.Any(key => !allowed.Contains(key)))
             throw new InvalidDataException("The profile contains settings outside its selected categories.");
 
         foreach (KeyValuePair<string, JsonElement> pair in profile.Values)
