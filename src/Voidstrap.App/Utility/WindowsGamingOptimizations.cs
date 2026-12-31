@@ -42,6 +42,7 @@ internal static partial class WindowsGamingOptimizations
         public string OriginalPowerPlanGuid { get; set; } = "";
 
         public bool WindowedGameOptimizationOverrideActive { get; set; }
+        public int WindowedGameOptimizationConfiguredMode { get; set; }
         public bool WindowedGameOptimizationOriginalValueExists { get; set; }
         public int WindowedGameOptimizationOriginalValueKind { get; set; } = (int)RegistryValueKind.String;
         public string WindowedGameOptimizationOriginalValue { get; set; } = "";
@@ -95,13 +96,21 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
-    public static bool IsWindowedGameOptimizationOverrideActive
+    public static string WindowedGameOptimizationSelection
     {
         get
         {
             lock (Gate)
-                return Platform.IsWindows && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621)
-                    && LoadState().WindowedGameOptimizationOverrideActive;
+            {
+                if (!Platform.IsWindows)
+                    return "Default";
+                State state = LoadState();
+                return !state.WindowedGameOptimizationOverrideActive
+                    ? "Default"
+                    : state.WindowedGameOptimizationConfiguredMode == 1 ? "Enabled"
+                    : state.WindowedGameOptimizationConfiguredMode == 2 ? "Disabled"
+                    : "Default";
+            }
         }
     }
 
@@ -130,7 +139,7 @@ internal static partial class WindowsGamingOptimizations
         TryRestore(() => SetGameModeOverride(false), failures);
         TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
         TryRestore(() => SetHighPerformancePowerPlan(false), failures);
-        TryRestore(() => SetWindowedGameOptimizations(false), failures);
+        TryRestore(() => SetWindowedGameOptimizations(0), failures);
         TryRestore(() => SetHagsMode(0), failures);
         if (failures.Count > 0)
             throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
@@ -306,85 +315,103 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
-    public static void SetWindowedGameOptimizations(bool enabled)
+    public static void SetWindowedGameOptimizations(int targetMode)
     {
         lock (Gate)
         {
             EnsureWindows();
-            if (enabled && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            if (targetMode is < 0 or > 2)
+                throw new ArgumentOutOfRangeException(nameof(targetMode));
+            if (targetMode != 0 && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
                 throw new PlatformNotSupportedException("Optimizations for windowed games require Windows 11 22H2 or later");
 
             State state = LoadState();
-            if (state.WindowedGameOptimizationOverrideActive == enabled)
-                return;
-
             const string keyPath = @"Software\Microsoft\DirectX\UserGpuPreferences";
             const string valueName = "DirectXUserGlobalSettings";
             const string settingName = "SwapEffectUpgradeEnable";
 
-            if (enabled)
+            if (targetMode == 0)
             {
-                RegistryStringSnapshot original = ReadString(keyPath, valueName);
-                List<string> originalEntries = GetSettingEntries(original.Value, settingName);
-                state.WindowedGameOptimizationOriginalValueExists = original.Exists;
-                state.WindowedGameOptimizationOriginalValueKind = (int)original.Kind;
-                state.WindowedGameOptimizationOriginalValue = original.Value;
-                state.WindowedGameOptimizationOriginalEntries = originalEntries;
-                state.WindowedGameOptimizationOverrideActive = true;
+                if (!state.WindowedGameOptimizationOverrideActive)
+                    return;
+
+                RegistryValueKind originalKind =
+                    state.WindowedGameOptimizationOriginalValueKind == (int)RegistryValueKind.ExpandString
+                        ? RegistryValueKind.ExpandString
+                        : RegistryValueKind.String;
+                RestoreWindowedGameOptimizationOriginal(
+                    new RegistryStringSnapshot(
+                        state.WindowedGameOptimizationOriginalValueExists,
+                        originalKind,
+                        state.WindowedGameOptimizationOriginalValue
+                    )
+                );
+                state.WindowedGameOptimizationOverrideActive = false;
+                state.WindowedGameOptimizationConfiguredMode = 0;
+                state.WindowedGameOptimizationOriginalValueExists = false;
+                state.WindowedGameOptimizationOriginalValue = "";
+                state.WindowedGameOptimizationOriginalEntries = [];
                 SaveState(state);
-                try
-                {
-                    UpdateStringSetting(
-                        keyPath,
-                        valueName,
-                        settingName,
-                        ["SwapEffectUpgradeEnable=1"],
-                        original.Exists,
-                        original.Kind,
-                        original.Value
-                    );
-                }
-                catch (Exception applyFailure)
-                {
-                    try
-                    {
-                        RestoreWindowedGameOptimizationOriginal(original);
-                        state.WindowedGameOptimizationOverrideActive = false;
-                        state.WindowedGameOptimizationOriginalValueExists = false;
-                        state.WindowedGameOptimizationOriginalValue = "";
-                        state.WindowedGameOptimizationOriginalEntries = [];
-                        SaveState(state);
-                    }
-                    catch (Exception rollbackFailure)
-                    {
-                        throw new AggregateException(
-                            "Windowed-game optimization could not be applied, and its original registry entry could not be restored. The saved override state was kept for retry.",
-                            applyFailure,
-                            rollbackFailure
-                        );
-                    }
-                    throw;
-                }
                 return;
             }
 
-            RegistryValueKind originalKind = state.WindowedGameOptimizationOriginalValueKind == (int)RegistryValueKind.ExpandString
-                ? RegistryValueKind.ExpandString
-                : RegistryValueKind.String;
-            UpdateStringSetting(
-                keyPath,
-                valueName,
-                settingName,
-                state.WindowedGameOptimizationOriginalEntries,
-                state.WindowedGameOptimizationOriginalValueExists,
-                originalKind,
-                state.WindowedGameOptimizationOriginalValue
-            );
-            state.WindowedGameOptimizationOverrideActive = false;
-            state.WindowedGameOptimizationOriginalValueExists = false;
-            state.WindowedGameOptimizationOriginalValue = "";
-            state.WindowedGameOptimizationOriginalEntries = [];
+            RegistryStringSnapshot current = ReadString(keyPath, valueName);
+            bool alreadyOverridden = state.WindowedGameOptimizationOverrideActive;
+            int previousMode = state.WindowedGameOptimizationConfiguredMode;
+            if (!alreadyOverridden)
+            {
+                state.WindowedGameOptimizationOriginalValueExists = current.Exists;
+                state.WindowedGameOptimizationOriginalValueKind = (int)current.Kind;
+                state.WindowedGameOptimizationOriginalValue = current.Value;
+                state.WindowedGameOptimizationOriginalEntries = GetSettingEntries(current.Value, settingName);
+            }
+
+            state.WindowedGameOptimizationOverrideActive = true;
+            state.WindowedGameOptimizationConfiguredMode = targetMode;
             SaveState(state);
+
+            string requestedValue = targetMode == 1 ? "SwapEffectUpgradeEnable=1" : "SwapEffectUpgradeEnable=0";
+            try
+            {
+                UpdateStringSetting(
+                    keyPath,
+                    valueName,
+                    settingName,
+                    [requestedValue],
+                    current.Exists,
+                    current.Kind,
+                    current.Value
+                );
+            }
+            catch (Exception applyFailure)
+            {
+                try
+                {
+                    RestoreWindowedGameOptimizationOriginal(current);
+                    if (alreadyOverridden)
+                    {
+                        state.WindowedGameOptimizationConfiguredMode = previousMode;
+                    }
+                    else
+                    {
+                        state.WindowedGameOptimizationOverrideActive = false;
+                        state.WindowedGameOptimizationConfiguredMode = 0;
+                        state.WindowedGameOptimizationOriginalValueExists = false;
+                        state.WindowedGameOptimizationOriginalValue = "";
+                        state.WindowedGameOptimizationOriginalEntries = [];
+                    }
+                    SaveState(state);
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new AggregateException(
+                        "Windowed-game optimization could not be changed, and the previous DirectX settings could not be restored. The saved override state was kept for retry.",
+                        applyFailure,
+                        rollbackFailure
+                    );
+                }
+                throw;
+            }
         }
     }
 
