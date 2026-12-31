@@ -46,6 +46,16 @@ public sealed class SelectiveProfilesWindow : Window
                 ? "Сохраняйте только выбранные категории. При применении остальные настройки и FastFlags останутся без изменений."
                 : "Save only the selected categories. Applying a profile leaves all other settings and FastFlags unchanged.",
             TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6),
+        });
+
+        root.Children.Add(new TextBlock
+        {
+            Text = _russian
+                ? "Локальные файлы тем и шрифтов, пути установки и другие файлы компьютера в профиль не копируются."
+                : "Local theme and font files, installation paths, and other computer-specific files are not included in the profile.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.75,
             Margin = new Thickness(0, 0, 0, 12),
         });
 
@@ -110,7 +120,14 @@ public sealed class SelectiveProfilesWindow : Window
         root.Children.Add(_status);
         Content = root;
 
-        RefreshProfiles();
+        try
+        {
+            RefreshProfiles();
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+        }
     }
 
     private void SaveProfile(object sender, RoutedEventArgs e)
