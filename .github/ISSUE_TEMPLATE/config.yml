@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Questions and help
+  - name: Questions about inherited Voidstrap features
     url: https://discord.gg/5tJBqBH8ck
-    about: Ask questions and get help from the community on the Voidstrap Discord server.
-  - name: Report a security problem
-    url: https://github.com/KloBraticc/Voidstrap/security/advisories/new
-    about: Report security problems privately. Do not open a public issue for them.
-  - name: Documentation
-    url: https://voidstrapp.pages.dev/pages/documentation
-    about: Guides and answers to common questions.
+    about: Ask the upstream Voidstrap community about features maintained by the original project. This fork is independent.
+  - name: Report a security problem privately
+    url: https://github.com/Chasovoy/Voidstrap/security
+    about: Use the Security tab. Do not disclose vulnerability details in public issues.
+  - name: Upstream documentation
+    url: https://wiki.voidstrapp.pages.dev/
+    about: Documentation for the original Voidstrap project and its inherited features.
