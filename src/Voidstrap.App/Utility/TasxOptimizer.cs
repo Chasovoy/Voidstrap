@@ -23,8 +23,6 @@ internal sealed partial class TasxOptimizer : IDisposable
 
     private const int ProcessPowerThrottling = 4;
 
-    private const int AccessDenied = 5;
-
     private const uint PowerThrottlingCurrentVersion = 1;
 
     private const uint ExecutionSpeed = 0x1;
@@ -238,11 +236,6 @@ internal sealed partial class TasxOptimizer : IDisposable
                 ? "Roblox process " + process.Id + " is protected and does not accept tuning, watching it without changes"
                 : "Now managing Roblox process " + process.Id
         );
-    }
-
-    private static bool IsAccessDenied(Exception ex)
-    {
-        return ex is System.ComponentModel.Win32Exception win32 && win32.NativeErrorCode == AccessDenied;
     }
 
     private void ApplyFocusState(bool refreshPriority)
