@@ -197,10 +197,12 @@ internal static partial class SystemAccent
         return Color.FromRgb((byte)(red / count), (byte)(green / count), (byte)(blue / count));
     }
 
-    internal static bool TryGetGradient([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient)
+    internal static bool TryGetGradient([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient) =>
+        TryParseGradient(App.Settings?.Prop.CustomAccentGradient, out gradient);
+
+    internal static bool TryParseGradient(string? value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ThemeGradient? gradient)
     {
         gradient = null;
-        string? value = App.Settings?.Prop.CustomAccentGradient;
         if (string.IsNullOrWhiteSpace(value))
             return false;
         string[] parts = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -253,6 +255,8 @@ internal static partial class SystemAccent
     }
 
     internal static bool TryGetCustomColor(out Color color) => TryParseColor(App.Settings?.Prop.CustomAccentColor, out color);
+
+    internal static bool IsValidCustomColor(string? value) => value == null || TryParseColor(value, out _);
 
     private static bool TryParseColor(string? value, out Color color)
     {
