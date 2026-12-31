@@ -244,10 +244,12 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             value => App.Settings.Prop.PriorityLimit = value
         );
 
-        if (Voidstrap.Utility.Platform.IsWindows || Voidstrap.Utility.Platform.UsesLinuxHost)
+        bool linuxCpuAffinitySupported = Voidstrap.Utility.Platform.UsesLinuxHost
+            && Voidstrap.Core.CpuTopology.AffinityCpus.Count > 0;
+        if (Voidstrap.Utility.Platform.IsWindows || linuxCpuAffinitySupported)
         {
             int availableProcessors = Voidstrap.Utility.Platform.UsesLinuxHost
-                ? Voidstrap.Core.CpuTopology.OnlineCpus.Count
+                ? Voidstrap.Core.CpuTopology.AffinityCpus.Count
                 : Environment.ProcessorCount;
             string currentCpuChoice = App.Settings.Prop.SelectedCpuPriority ?? "Automatic";
             List<TextChoice> cpuChoices =

@@ -15,17 +15,33 @@ public static class CpuTopology
 
 	private static readonly Lazy<int[]> Isolated = new(ReadIsolated);
 
+	private static readonly Lazy<int[]> Affinity = new(ReadAffinity);
+
 	public static IReadOnlyList<int> OnlineCpus => Online.Value;
 
 	public static IReadOnlyList<int> IsolatedCpus => Isolated.Value;
 
-	public static IReadOnlyList<int> Select(int count)
+	/// <summary>Online CPUs allowed for this process and representable by Process.ProcessorAffinity.</summary>
+	public static IReadOnlyList<int> AffinityCpus => Affinity.Value;
+
+	public static IReadOnlyList<int> Select(int count) => SelectFrom(count, Online.Value);
+
+	/// <summary>Chooses CPUs from an existing process mask while preserving the topology preference.</summary>
+	public static IReadOnlyList<int> Select(int count, IReadOnlyCollection<int> allowedCpus)
 	{
-		int[] online = Online.Value;
-		int[] isolated = Isolated.Value;
+		int[] available = Affinity.Value.Where(allowedCpus.Contains).ToArray();
+		return SelectFrom(count, available);
+	}
+
+	private static IReadOnlyList<int> SelectFrom(int count, int[] available)
+	{
+		if (available.Length == 0)
+			return [];
+
+		int[] isolated = Isolated.Value.Intersect(available).ToArray();
 		return isolated
-			.Concat(online.Except(isolated).Reverse())
-			.Take(Math.Clamp(count, 1, online.Length))
+			.Concat(available.Except(isolated).Reverse())
+			.Take(Math.Clamp(count, 1, available.Length))
 			.Order()
 			.ToArray();
 	}
@@ -44,8 +60,12 @@ public static class CpuTopology
 				return [];
 			if (last < first || last - first > 8192)
 				return [];
-			for (int cpu = first; cpu <= last; cpu++)
+			for (int cpu = first; ; cpu++)
+			{
 				cpus.Add(cpu);
+				if (cpu == last)
+					break;
+			}
 		}
 		return [.. cpus];
 	}
@@ -53,7 +73,47 @@ public static class CpuTopology
 	private static int[] ReadOnline()
 	{
 		int[] online = ReadList("online");
-		return online.Length > 0 ? online : Enumerable.Range(0, Environment.ProcessorCount).ToArray();
+		if (online.Length > 0)
+			return online;
+
+		int[] allowed = ReadProcessAllowed();
+		return allowed.Length > 0 ? allowed : Enumerable.Range(0, Environment.ProcessorCount).ToArray();
+	}
+
+	private static int[] ReadAffinity()
+	{
+		int[] online = Online.Value;
+		int[] allowed = ReadProcessAllowed();
+		if (allowed.Length == 0)
+			return [];
+
+		int pointerBits = IntPtr.Size * 8;
+		return allowed.Intersect(online)
+			.Where(cpu => cpu >= 0 && cpu < pointerBits)
+			.Distinct()
+			.Order()
+			.ToArray();
+	}
+
+	private static int[] ReadProcessAllowed()
+	{
+		if (!HostSystem.UsesLinuxHost)
+			return [];
+
+		const string Prefix = "Cpus_allowed_list:";
+		try
+		{
+			foreach (string line in File.ReadLines("/proc/self/status"))
+			{
+				if (line.StartsWith(Prefix, StringComparison.Ordinal))
+					return ParseList(line[Prefix.Length..]);
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+		{
+		}
+
+		return [];
 	}
 
 	private static int[] ReadIsolated()
@@ -71,7 +131,7 @@ public static class CpuTopology
 		{
 			return ParseList(File.ReadAllText(path));
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
 		{
 			return [];
 		}
