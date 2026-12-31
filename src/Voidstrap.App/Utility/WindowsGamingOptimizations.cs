@@ -79,6 +79,29 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
+    public static void RestoreAll()
+    {
+        EnsureWindows();
+        List<Exception> failures = [];
+        TryRestore(() => SetGameModeOverride(false), failures);
+        TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
+        TryRestore(() => SetHighPerformancePowerPlan(false), failures);
+        if (failures.Count > 0)
+            throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
+    }
+
+    private static void TryRestore(Action restore, List<Exception> failures)
+    {
+        try
+        {
+            restore();
+        }
+        catch (Exception exception)
+        {
+            failures.Add(exception);
+        }
+    }
+
     public static void SetGameModeOverride(bool enabled)
     {
         lock (Gate)
