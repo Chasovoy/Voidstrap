@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
 
           run="repos/$REPO/actions/runs/$RUN_ID"
-          jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100" --jq '[.[] | .jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | if .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0 then "unassigned" else "failed" end] | unique | join("\n")')
+          jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100" | jq -r '[.[] | .jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | if .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0 then "unassigned" else "failed" end] | unique | join("\n")')
 
           if [[ -z "$jobs" ]]; then
             echo "No unfinished or failed jobs need a retry."
