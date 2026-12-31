@@ -37,6 +37,8 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private readonly Dictionary<string, string> _appliedScopeProperties = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly HashSet<string> _externallyManagedScopeProperties = new(StringComparer.OrdinalIgnoreCase);
+
     private bool _scopePropertiesCaptured;
 
     private sealed class ProcessAffinityState
@@ -136,6 +138,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 }
                 _scope = null;
                 _originalScopeProperties.Clear();
+                _externallyManagedScopeProperties.Clear();
                 _scopePropertiesCaptured = false;
             }
 
@@ -164,6 +167,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             _scope = scope;
             _originalScopeProperties.Clear();
             _appliedScopeProperties.Clear();
+            _externallyManagedScopeProperties.Clear();
             _scopePropertiesCaptured = false;
             CaptureOriginalScopeProperties(scope);
             ResetApplied();
@@ -416,6 +420,40 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         if (_originalScopeProperties.Count == 0)
             return;
 
+        if (_appliedScopeProperties.Count > 0)
+        {
+            Dictionary<string, string> currentValues = LinuxSoberResources.ReadProperties(
+                scope,
+                _appliedScopeProperties.Keys.ToArray(),
+                out List<string> failures
+            );
+            if (failures.Count > 0)
+            {
+                if (_lastFailure != failures[0])
+                {
+                    _lastFailure = failures[0];
+                    App.Logger.WriteLine(LogIdent, "Could not verify ownership of Linux resource settings: " + string.Join("; ", failures));
+                }
+                return;
+            }
+
+            foreach (KeyValuePair<string, string> applied in _appliedScopeProperties.ToArray())
+            {
+                if (!currentValues.TryGetValue(applied.Key, out string? current))
+                    return;
+
+                if (!string.Equals(current, applied.Value, StringComparison.Ordinal))
+                {
+                    _appliedScopeProperties.Remove(applied.Key);
+                    _externallyManagedScopeProperties.Add(applied.Key);
+                    App.Logger.WriteLine(
+                        LogIdent,
+                        "Another manager changed " + applied.Key + " after Voidstrap applied it; preserving the external value"
+                    );
+                }
+            }
+        }
+
         Dictionary<string, string> overrides = new(StringComparer.OrdinalIgnoreCase);
         if (weight != DefaultWeight)
             overrides["CPUWeight"] = weight.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -427,6 +465,9 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         List<(string Property, string Value)> changes = [];
         foreach (KeyValuePair<string, string> original in _originalScopeProperties)
         {
+            if (_externallyManagedScopeProperties.Contains(original.Key))
+                continue;
+
             string desired = overrides.TryGetValue(original.Key, out string? requested)
                 ? requested
                 : original.Value;
@@ -486,30 +527,68 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         if (_appliedScopeProperties.Count == 0)
             return true;
 
-        List<string> assignments = [];
-        foreach (KeyValuePair<string, string> applied in _appliedScopeProperties)
+        Dictionary<string, string> currentValues = LinuxSoberResources.ReadProperties(
+            scope,
+            _appliedScopeProperties.Keys.ToArray(),
+            out List<string> failures
+        );
+        if (failures.Count > 0)
         {
+            string error = string.Join("; ", failures);
+            if (_lastFailure != error)
+            {
+                _lastFailure = error;
+                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be checked before restoration: " + error);
+            }
+            return false;
+        }
+
+        List<string> assignments = [];
+        foreach (KeyValuePair<string, string> applied in _appliedScopeProperties.ToArray())
+        {
+            if (!currentValues.TryGetValue(applied.Key, out string? current))
+                return false;
+
+            if (!string.Equals(current, applied.Value, StringComparison.Ordinal))
+            {
+                // A different manager took ownership of this property. Do not
+                // overwrite its newer value with the snapshot captured at launch.
+                _appliedScopeProperties.Remove(applied.Key);
+                _externallyManagedScopeProperties.Add(applied.Key);
+                App.Logger.WriteLine(
+                    LogIdent,
+                    "Another manager changed " + applied.Key + " before shutdown; preserving the external value"
+                );
+                continue;
+            }
+
             if (_originalScopeProperties.TryGetValue(applied.Key, out string? original))
                 assignments.Add(applied.Key + "=" + original);
         }
 
         if (assignments.Count == 0)
         {
-            _appliedScopeProperties.Clear();
+            _lastFailure = null;
             return true;
         }
 
-        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
+        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string setError))
         {
-            if (_lastFailure != error)
+            if (_lastFailure != setError)
             {
-                _lastFailure = error;
-                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be restored: " + error);
+                _lastFailure = setError;
+                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be restored: " + setError);
             }
             return false;
         }
 
-        _appliedScopeProperties.Clear();
+        foreach (string assignment in assignments)
+        {
+            int separator = assignment.IndexOf('=');
+            if (separator > 0)
+                _appliedScopeProperties.Remove(assignment[..separator]);
+        }
+
         _lastFailure = null;
         App.Logger.WriteLine(LogIdent, "Original cgroup CPU, I/O and memory-high settings restored");
         return true;
@@ -840,6 +919,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             {
                 _scope = null;
                 _originalScopeProperties.Clear();
+                _externallyManagedScopeProperties.Clear();
                 _scopePropertiesCaptured = false;
                 return;
             }
