@@ -209,13 +209,16 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 continue;
             }
 
-            _ioPriorityCaptureFailures.Remove(processId);
             if (original == desired)
+            {
+                _ioPriorityCaptureFailures.Remove(processId);
                 continue;
+            }
 
             if (LinuxSoberResources.TrySetIoPriority(processId, desired))
             {
                 _originalIoPriorities[processId] = original;
+                _ioPriorityCaptureFailures.Remove(processId);
                 _ioPriorityRestoreFailures.Remove(processId);
                 App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " to best effort class 0");
             }
