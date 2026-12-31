@@ -282,6 +282,15 @@ internal static class SelectiveSettingsProfiles
 
                 result = RobloxMemoryLimit.Clamp(memoryLimit);
             }
+
+            // Empty legacy accent strings mean "use the default", not an enabled but invalid accent.
+            if (property.Name is "CustomAccentColor" or "CustomAccentGradient"
+                && result is string text
+                && string.IsNullOrWhiteSpace(text))
+            {
+                result = null;
+            }
+
             return result;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or FormatException or OverflowException)
