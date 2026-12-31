@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -324,6 +325,16 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             );
             AddWindowsSystemToggle(
                 content,
+                _russian ? "Аппаратное планирование GPU (HAGS)" : "Hardware-accelerated GPU scheduling (HAGS)",
+                _russian
+                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Иногда это уменьшает накладные расходы или задержку, но результат зависит от GPU/драйвера и может ухудшить производительность. Требуются права администратора и перезагрузка Windows. Галочка показывает только заданное Voidstrap значение, а не подтверждённую поддержку или активность HAGS."
+                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. It may reduce overhead or latency in some systems, but results vary and performance can regress. Administrator approval and a Windows restart are required. The toggle shows the value requested by Voidstrap, not verified GPU support or active HAGS.",
+                () => WindowsGamingOptimizations.IsHagsOverrideActive,
+                WindowsGamingOptimizations.SetHagsOverrideAsync
+            );
+
+            AddWindowsSystemToggle(
+                content,
                 _russian ? "План питания «Высокая производительность»" : "High performance power plan",
                 _russian
                     ? "Переключает Windows на встроенный план высокой производительности, если он доступен. Может уменьшить энергосберегающие ограничения, но повышает расход энергии, нагрев и шум вентиляторов; FPS не гарантирован. Исходный план сохраняется и восстанавливается при выключении."
@@ -521,6 +532,25 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         string description,
         Func<bool> read,
         Action<bool> write
+    ) =>
+        AddWindowsSystemToggle(
+            parent,
+            header,
+            description,
+            read,
+            value =>
+            {
+                write(value);
+                return Task.CompletedTask;
+            }
+        );
+
+    private void AddWindowsSystemToggle(
+        Panel parent,
+        string header,
+        string description,
+        Func<bool> read,
+        Func<bool, Task> write
     )
     {
         bool initialValue = read();
@@ -533,13 +563,14 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
             Margin = new Thickness(0, 0, 8, 0),
         };
 
-        void Change(bool value)
+        async Task ChangeAsync(bool value)
         {
             if (_updatingControls)
                 return;
+            check.IsEnabled = false;
             try
             {
-                write(value);
+                await write(value);
                 Refresh();
             }
             catch (Exception exception)
@@ -561,12 +592,15 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                 finally
                 {
                     _updatingControls = false;
+                    check.IsEnabled = true;
                 }
+                return;
             }
+            check.IsEnabled = true;
         }
 
-        check.Checked += (_, _) => Change(true);
-        check.Unchecked += (_, _) => Change(false);
+        check.Checked += async (_, _) => await ChangeAsync(true);
+        check.Unchecked += async (_, _) => await ChangeAsync(false);
         parent.Children.Add(new OptionControl
         {
             Header = header,
