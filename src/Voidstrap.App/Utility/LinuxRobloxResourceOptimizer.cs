@@ -264,6 +264,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 continue;
             }
 
+            HashSet<int> currentThreadIds = currentThreads.Keys.ToHashSet();
+            foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
+            {
+                state.OriginalThreadMasks.Remove(staleThreadId);
+                state.AppliedThreadMasks.Remove(staleThreadId);
+            }
+
             Dictionary<int, byte[]> requestedMasks = [];
             foreach (KeyValuePair<int, byte[]> current in currentThreads)
             {
@@ -385,6 +392,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             return;
         }
 
+        HashSet<int> currentThreadIds = currentThreads.Keys.ToHashSet();
+        foreach (int staleThreadId in state.OriginalThreadMasks.Keys.Where(threadId => !currentThreadIds.Contains(threadId)).ToArray())
+        {
+            state.OriginalThreadMasks.Remove(staleThreadId);
+            state.AppliedThreadMasks.Remove(staleThreadId);
+        }
+
         Dictionary<int, byte[]> restoreMasks = [];
         foreach (KeyValuePair<int, byte[]> current in currentThreads)
         {
@@ -483,6 +497,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         _appliedIoWeight = null;
         _appliedMemoryHigh = null;
         _affinityCaptureFailures.Clear();
+        _affinityApplyFailures.Clear();
         _unfocusedSince = 0;
         _trimmed = false;
         _ioPriorityApplied = false;
