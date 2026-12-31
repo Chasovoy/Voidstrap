@@ -783,7 +783,7 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
         {
             TryApply("Accent", () =>
             {
-                Voidstrap.UI.SystemAccent.Refresh();
+                Voidstrap.Utility.SystemAccent.Refresh();
                 Voidstrap.UI.WindowBackdrop.InvalidateSurfaceCache();
             });
         }
