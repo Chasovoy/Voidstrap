@@ -774,7 +774,11 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
             TryApply("Theme", () =>
             {
                 ThemeTransition.RememberSystemTheme();
-                foreach (WpfUiWindow window in Application.Current.Windows.OfType<WpfUiWindow>().ToArray())
+                foreach (
+                    Voidstrap.UI.Elements.Base.WpfUiWindow window in Application.Current.Windows
+                        .OfType<Voidstrap.UI.Elements.Base.WpfUiWindow>()
+                        .ToArray()
+                )
                     ThemeTransition.Animate(window, window.ApplyTheme);
             });
         }
