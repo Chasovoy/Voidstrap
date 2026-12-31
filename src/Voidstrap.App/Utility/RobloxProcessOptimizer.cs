@@ -279,14 +279,27 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
                 {
                     // Process caches affinity values; refresh before preserving the user's original mask.
                     process.Refresh();
-                    _originalAffinity = process.ProcessorAffinity;
+                    IntPtr originalAffinity = process.ProcessorAffinity;
+                    if (originalAffinity != IntPtr.Zero)
+                        _originalAffinity = originalAffinity;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    App.Logger.WriteLine("RobloxProcessOptimizer", "Original CPU affinity could not be captured: " + ex.Message);
                 }
             }
-            TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
-            _lastCpuLimit = cpuLimit;
+
+            // Never change affinity if the original mask cannot be preserved for a later restore.
+            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because the original affinity could not be captured safely");
+                _lastCpuLimit = cpuLimit;
+            }
+            else
+            {
+                TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
+                _lastCpuLimit = cpuLimit;
+            }
         }
         bool lowerMemoryPriority = settings.ReduceMemoryOutOfFocus && !focused;
         if (_memoryPriorityLowered != lowerMemoryPriority && SetMemoryPriority(process, lowerMemoryPriority))
@@ -470,7 +483,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             try
             {
                 process.ProcessorAffinity = new IntPtr(unchecked((long)linuxMask));
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors using the online CPU topology");
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors using the allowed CPU topology");
             }
             catch (Exception ex)
             {
