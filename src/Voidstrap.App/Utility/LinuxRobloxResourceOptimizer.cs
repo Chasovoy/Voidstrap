@@ -21,7 +21,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private const int DefaultWeight = 100;
 
-    private const string NoMemoryLimit = "infinity";
+    private static readonly string[] ManagedScopeProperties = ["CPUWeight", "IOWeight", "MemoryHigh"];
 
     private readonly CancellationTokenSource _cancellation = new CancellationTokenSource();
 
@@ -33,11 +33,11 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private LinuxSoberScope? _scope;
 
-    private int? _appliedWeight;
+    private readonly Dictionary<string, string> _originalScopeProperties = new(StringComparer.OrdinalIgnoreCase);
 
-    private int? _appliedIoWeight;
+    private readonly Dictionary<string, string> _appliedScopeProperties = new(StringComparer.OrdinalIgnoreCase);
 
-    private string? _appliedMemoryHigh;
+    private bool _scopePropertiesCaptured;
 
     private sealed class ProcessAffinityState
     {
@@ -112,7 +112,18 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         bool mocktailPowerBoost = MocktailPerformanceEngine.IsPowerBoostActiveForMocktail(settings);
         if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope))
         {
-            _scope = null;
+            if (_scope.HasValue)
+            {
+                if (!RestoreScopeProperties(_scope.Value))
+                {
+                    RestoreAffinity();
+                    return;
+                }
+                _scope = null;
+                _originalScopeProperties.Clear();
+                _scopePropertiesCaptured = false;
+            }
+
             IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
             if (directPids.Count > 0)
             {
@@ -127,22 +138,35 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 }
                 return;
             }
+
             RestoreAffinity();
             ResetApplied();
             return;
         }
+
         if (_scope != scope)
         {
+            if (_scope.HasValue && !RestoreScopeProperties(_scope.Value))
+            {
+                RestoreAffinity();
+                return;
+            }
+
             RestoreAffinity();
             _scope = scope;
+            _originalScopeProperties.Clear();
+            _appliedScopeProperties.Clear();
+            _scopePropertiesCaptured = false;
+            CaptureOriginalScopeProperties(scope);
             ResetApplied();
+        }
+        else if (!_scopePropertiesCaptured)
+        {
+            CaptureOriginalScopeProperties(scope);
         }
 
         bool focused = IsFocused();
         int weight = ResolveWeight(settings, focused, mocktailPowerBoost);
-        int ioWeight = mocktailPowerBoost && focused ? 500 : DefaultWeight;
-        string memoryHigh =
-            settings.RobloxMemoryLimitEnabled && !focused ? RobloxMemoryLimit.Clamp(settings.RobloxMemoryLimitMb) + "M" : NoMemoryLimit;
         if (settings.RobloxMemoryLimitEnabled && focused && !_foregroundLimitExplained)
         {
             _foregroundLimitExplained = true;
@@ -151,52 +175,9 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 "The Roblox memory limit only applies while Roblox is in the background, a Linux memory cap makes the kernel stall the game when it gets close"
             );
         }
-        List<string> assignments = new List<string>();
-        if (_appliedWeight != weight)
-        {
-            assignments.Add("CPUWeight=" + weight);
-        }
-        if (_appliedIoWeight != ioWeight)
-        {
-            assignments.Add("IOWeight=" + ioWeight);
-        }
-        if (_appliedMemoryHigh != memoryHigh)
-        {
-            assignments.Add("MemoryHigh=" + memoryHigh);
-        }
-        if (assignments.Count > 0)
-        {
-            if (LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
-            {
-                if (_appliedWeight != weight)
-                {
-                    App.Logger.WriteLine(
-                        LogIdent,
-                        "Roblox CPU share set to " + weight + (focused ? " while Roblox is focused" : " while Roblox is unfocused")
-                    );
-                }
-                if (_appliedIoWeight != ioWeight && ioWeight != DefaultWeight)
-                {
-                    App.Logger.WriteLine(LogIdent, "Roblox I/O share boosted to " + ioWeight + " while focused");
-                }
-                if (_appliedMemoryHigh != memoryHigh)
-                {
-                    App.Logger.WriteLine(
-                        LogIdent,
-                        memoryHigh == NoMemoryLimit ? "Roblox memory limit removed" : "Roblox memory limit set to " + memoryHigh + "B"
-                    );
-                }
-                _appliedWeight = weight;
-                _appliedIoWeight = ioWeight;
-                _appliedMemoryHigh = memoryHigh;
-                _lastFailure = null;
-            }
-            else if (_lastFailure != error)
-            {
-                _lastFailure = error;
-                App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be applied: " + error);
-            }
-        }
+
+        ApplyScopeProperties(scope, settings, weight, mocktailPowerBoost, focused);
+
         IReadOnlyList<int> scopePids = LinuxSoberResources.GetProcessIds(scope);
         if (mocktailPowerBoost && !_ioPriorityApplied && scopePids.Count > 0)
         {
@@ -208,6 +189,135 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         }
         ApplyCpuLimitForProcesses(settings, scopePids);
         ApplyTrim(settings, focused, scope);
+    }
+
+    private void CaptureOriginalScopeProperties(LinuxSoberScope scope)
+    {
+        Dictionary<string, string> captured = LinuxSoberResources.ReadProperties(
+            scope,
+            ManagedScopeProperties,
+            out List<string> failures
+        );
+        foreach (KeyValuePair<string, string> pair in captured)
+            _originalScopeProperties[pair.Key] = pair.Value;
+
+        foreach (string failure in failures)
+            App.Logger.WriteLine(LogIdent, "Could not capture the original cgroup setting: " + failure);
+
+        if (captured.Count == 0)
+            App.Logger.WriteLine(LogIdent, "No original cgroup resource settings could be read; CPU share, I/O share and memory-high overrides will be skipped");
+
+        _scopePropertiesCaptured = true;
+    }
+
+    private void ApplyScopeProperties(
+        LinuxSoberScope scope,
+        AppSettings settings,
+        int weight,
+        bool mocktailPowerBoost,
+        bool focused
+    )
+    {
+        if (_originalScopeProperties.Count == 0)
+            return;
+
+        Dictionary<string, string> overrides = new(StringComparer.OrdinalIgnoreCase);
+        if (weight != DefaultWeight)
+            overrides["CPUWeight"] = weight.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (mocktailPowerBoost && focused)
+            overrides["IOWeight"] = "500";
+        if (settings.RobloxMemoryLimitEnabled && !focused)
+            overrides["MemoryHigh"] = RobloxMemoryLimit.Clamp(settings.RobloxMemoryLimitMb) + "M";
+
+        List<(string Property, string Value)> changes = [];
+        foreach (KeyValuePair<string, string> original in _originalScopeProperties)
+        {
+            string desired = overrides.TryGetValue(original.Key, out string? requested)
+                ? requested
+                : original.Value;
+
+            if (_appliedScopeProperties.TryGetValue(original.Key, out string? previouslyApplied))
+            {
+                if (string.Equals(previouslyApplied, desired, StringComparison.Ordinal))
+                    continue;
+            }
+            else if (string.Equals(original.Value, desired, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            changes.Add((original.Key, desired));
+        }
+
+        if (changes.Count == 0)
+            return;
+
+        List<string> assignments = changes
+            .Select(change => change.Property + "=" + change.Value)
+            .ToList();
+        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
+        {
+            if (_lastFailure != error)
+            {
+                _lastFailure = error;
+                App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be applied: " + error);
+            }
+            return;
+        }
+
+        foreach ((string property, string value) in changes)
+        {
+            string original = _originalScopeProperties[property];
+            if (string.Equals(value, original, StringComparison.Ordinal))
+                _appliedScopeProperties.Remove(property);
+            else
+                _appliedScopeProperties[property] = value;
+
+            if (property == "CPUWeight")
+                App.Logger.WriteLine(LogIdent, "Roblox CPU share set to " + value + (focused ? " while Roblox is focused" : " while Roblox is unfocused"));
+            else if (property == "IOWeight" && value != original)
+                App.Logger.WriteLine(LogIdent, "Roblox I/O share boosted to " + value + " while focused");
+            else if (property == "MemoryHigh")
+                App.Logger.WriteLine(
+                    LogIdent,
+                    value == original ? "Restored original Roblox memory-high limit" : "Roblox memory-high limit set to " + value
+                );
+        }
+        _lastFailure = null;
+    }
+
+    private bool RestoreScopeProperties(LinuxSoberScope scope)
+    {
+        if (_appliedScopeProperties.Count == 0)
+            return true;
+
+        List<string> assignments = [];
+        foreach (KeyValuePair<string, string> applied in _appliedScopeProperties)
+        {
+            if (_originalScopeProperties.TryGetValue(applied.Key, out string? original))
+                assignments.Add(applied.Key + "=" + original);
+        }
+
+        if (assignments.Count == 0)
+        {
+            _appliedScopeProperties.Clear();
+            return true;
+        }
+
+        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
+        {
+            if (_lastFailure != error)
+            {
+                _lastFailure = error;
+                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be restored: " + error);
+            }
+            return false;
+        }
+
+        _appliedScopeProperties.Clear();
+        _lastFailure = null;
+        App.Logger.WriteLine(LogIdent, "Original cgroup CPU, I/O and memory-high settings restored");
+        return true;
     }
 
     private void ApplyCpuLimitForProcesses(AppSettings settings, IReadOnlyList<int> processIds)
@@ -523,40 +633,41 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         }
     }
 
+    private void RestoreScopePropertiesBeforeShutdown()
+    {
+        if (!_scope.HasValue)
+            return;
+
+        LinuxSoberScope scope = _scope.Value;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (RestoreScopeProperties(scope))
+            {
+                _scope = null;
+                _originalScopeProperties.Clear();
+                _scopePropertiesCaptured = false;
+                return;
+            }
+
+            if (attempt < 2)
+                Thread.Sleep(200);
+        }
+
+        App.Logger.WriteLine(
+            LogIdent,
+            "Could not restore the original cgroup properties before shutdown; the cgroup may retain the last applied values until it exits"
+        );
+    }
+
     private void Restore()
     {
-        if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope) || _scope != scope)
-        {
-            RestoreAffinityBeforeShutdown();
-            ResetApplied();
-            return;
-        }
-        List<string> assignments = new List<string>();
-        if (_appliedWeight.HasValue && _appliedWeight != DefaultWeight)
-        {
-            assignments.Add("CPUWeight=" + DefaultWeight);
-        }
-        if (_appliedIoWeight.HasValue && _appliedIoWeight != DefaultWeight)
-        {
-            assignments.Add("IOWeight=" + DefaultWeight);
-        }
-        if (_appliedMemoryHigh != null && _appliedMemoryHigh != NoMemoryLimit)
-        {
-            assignments.Add("MemoryHigh=" + NoMemoryLimit);
-        }
-        if (assignments.Count > 0 && !LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
-        {
-            App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be restored: " + error);
-        }
+        RestoreScopePropertiesBeforeShutdown();
         RestoreAffinityBeforeShutdown();
         ResetApplied();
     }
 
     private void ResetApplied()
     {
-        _appliedWeight = null;
-        _appliedIoWeight = null;
-        _appliedMemoryHigh = null;
         _affinityCaptureFailures.Clear();
         _affinityApplyFailures.Clear();
         _unfocusedSince = 0;
