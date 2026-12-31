@@ -38,9 +38,16 @@ internal static partial class WindowsGamingOptimizations
 
         public bool PowerPlanOverrideActive { get; set; }
         public string OriginalPowerPlanGuid { get; set; } = "";
+
+        public bool WindowedGameOptimizationOverrideActive { get; set; }
+        public bool WindowedGameOptimizationOriginalValueExists { get; set; }
+        public int WindowedGameOptimizationOriginalValueKind { get; set; } = (int)RegistryValueKind.String;
+        public List<string> WindowedGameOptimizationOriginalEntries { get; set; } = [];
     }
 
     private readonly record struct RegistrySnapshot(bool Exists, int Value);
+
+    private readonly record struct RegistryStringSnapshot(bool Exists, RegistryValueKind Kind, string Value);
 
     [LibraryImport("PowrProf.dll", EntryPoint = "PowerGetActiveScheme")]
     private static partial uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
@@ -80,6 +87,16 @@ internal static partial class WindowsGamingOptimizations
         }
     }
 
+    public static bool IsWindowedGameOptimizationOverrideActive
+    {
+        get
+        {
+            lock (Gate)
+                return Platform.IsWindows && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621)
+                    && LoadState().WindowedGameOptimizationOverrideActive;
+        }
+    }
+
     public static void RestoreAll()
     {
         EnsureWindows();
@@ -87,6 +104,7 @@ internal static partial class WindowsGamingOptimizations
         TryRestore(() => SetGameModeOverride(false), failures);
         TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
         TryRestore(() => SetHighPerformancePowerPlan(false), failures);
+        TryRestore(() => SetWindowedGameOptimizations(false), failures);
         if (failures.Count > 0)
             throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
     }
@@ -258,6 +276,147 @@ internal static partial class WindowsGamingOptimizations
             state.PowerPlanOverrideActive = false;
             state.OriginalPowerPlanGuid = "";
             SaveState(state);
+        }
+    }
+
+    public static void SetWindowedGameOptimizations(bool enabled)
+    {
+        lock (Gate)
+        {
+            EnsureWindows();
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+                throw new PlatformNotSupportedException("Optimizations for windowed games require Windows 11 22H2 or later");
+
+            State state = LoadState();
+            if (state.WindowedGameOptimizationOverrideActive == enabled)
+                return;
+
+            const string keyPath = @"Software\Microsoft\DirectX\UserGpuPreferences";
+            const string valueName = "DirectXUserGlobalSettings";
+            const string settingName = "SwapEffectUpgradeEnable";
+
+            if (enabled)
+            {
+                RegistryStringSnapshot original = ReadString(keyPath, valueName);
+                List<string> originalEntries = GetSettingEntries(original.Value, settingName);
+                state.WindowedGameOptimizationOriginalValueExists = original.Exists;
+                state.WindowedGameOptimizationOriginalValueKind = (int)original.Kind;
+                state.WindowedGameOptimizationOriginalEntries = originalEntries;
+                state.WindowedGameOptimizationOverrideActive = true;
+                SaveState(state);
+                try
+                {
+                    UpdateStringSetting(keyPath, valueName, settingName, ["SwapEffectUpgradeEnable=1"], original.Exists, original.Kind);
+                }
+                catch (Exception applyFailure)
+                {
+                    try
+                    {
+                        UpdateStringSetting(
+                            keyPath,
+                            valueName,
+                            settingName,
+                            originalEntries,
+                            original.Exists,
+                            original.Kind
+                        );
+                        state.WindowedGameOptimizationOverrideActive = false;
+                        state.WindowedGameOptimizationOriginalValueExists = false;
+                        state.WindowedGameOptimizationOriginalEntries = [];
+                        SaveState(state);
+                    }
+                    catch (Exception rollbackFailure)
+                    {
+                        throw new AggregateException(
+                            "Windowed-game optimization could not be applied, and its original registry entry could not be restored. The saved override state was kept for retry.",
+                            applyFailure,
+                            rollbackFailure
+                        );
+                    }
+                    throw;
+                }
+                return;
+            }
+
+            RegistryValueKind originalKind = Enum.IsDefined(typeof(RegistryValueKind), state.WindowedGameOptimizationOriginalValueKind)
+                ? (RegistryValueKind)state.WindowedGameOptimizationOriginalValueKind
+                : RegistryValueKind.String;
+            UpdateStringSetting(
+                keyPath,
+                valueName,
+                settingName,
+                state.WindowedGameOptimizationOriginalEntries,
+                state.WindowedGameOptimizationOriginalValueExists,
+                originalKind
+            );
+            state.WindowedGameOptimizationOverrideActive = false;
+            state.WindowedGameOptimizationOriginalValueExists = false;
+            state.WindowedGameOptimizationOriginalEntries = [];
+            SaveState(state);
+        }
+    }
+
+    private static RegistryStringSnapshot ReadString(string keyPath, string valueName)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(keyPath, writable: false);
+        if (key == null || !key.GetValueNames().Contains(valueName, StringComparer.OrdinalIgnoreCase))
+            return new RegistryStringSnapshot(false, RegistryValueKind.String, "");
+        RegistryValueKind kind = key.GetValueKind(valueName);
+        if (kind is not (RegistryValueKind.String or RegistryValueKind.ExpandString))
+            throw new InvalidDataException("The existing DirectX settings value is not a string: " + valueName);
+        object? value = key.GetValue(valueName, "", RegistryValueOptions.DoNotExpandEnvironmentNames);
+        return new RegistryStringSnapshot(true, kind, value as string ?? "");
+    }
+
+    private static List<string> GetSettingEntries(string value, string settingName) =>
+        value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(entry => IsSettingEntry(entry, settingName))
+            .ToList();
+
+    private static bool IsSettingEntry(string entry, string settingName)
+    {
+        int separator = entry.IndexOf('=');
+        return separator > 0 && entry[..separator].Trim().Equals(settingName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void UpdateStringSetting(
+        string keyPath,
+        string valueName,
+        string settingName,
+        IReadOnlyList<string> replacementEntries,
+        bool originalValueExisted,
+        RegistryValueKind originalValueKind
+    )
+    {
+        RegistryStringSnapshot current = ReadString(keyPath, valueName);
+        List<string> entries = current.Value
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(entry => !IsSettingEntry(entry, settingName))
+            .ToList();
+        entries.AddRange(replacementEntries);
+        if (entries.Count == 0 && !originalValueExisted)
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(keyPath, writable: true);
+            key?.DeleteValue(valueName, throwOnMissingValue: false);
+            return;
+        }
+
+        RegistryValueKind kind = current.Exists ? current.Kind : originalValueKind;
+        WriteString(keyPath, valueName, string.Join(';', entries), kind);
+    }
+
+    private static void WriteString(string keyPath, string valueName, string value, RegistryValueKind kind)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(keyPath, writable: true)
+            ?? throw new IOException("Could not open the current-user registry key: " + keyPath);
+        key.SetValue(valueName, value, kind);
+        if (key.GetValueKind(valueName) != kind || !string.Equals(
+            key.GetValue(valueName, "", RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
+            value,
+            StringComparison.Ordinal
+        ))
+        {
+            throw new IOException("Windows did not retain the requested DirectX setting: " + valueName);
         }
     }
 
