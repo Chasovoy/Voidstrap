@@ -44,6 +44,7 @@ internal static partial class WindowsGamingOptimizations
         public bool WindowedGameOptimizationOverrideActive { get; set; }
         public bool WindowedGameOptimizationOriginalValueExists { get; set; }
         public int WindowedGameOptimizationOriginalValueKind { get; set; } = (int)RegistryValueKind.String;
+        public string WindowedGameOptimizationOriginalValue { get; set; } = "";
         public List<string> WindowedGameOptimizationOriginalEntries { get; set; } = [];
 
         public bool HagsOverrideActive { get; set; }
@@ -327,6 +328,7 @@ internal static partial class WindowsGamingOptimizations
                 List<string> originalEntries = GetSettingEntries(original.Value, settingName);
                 state.WindowedGameOptimizationOriginalValueExists = original.Exists;
                 state.WindowedGameOptimizationOriginalValueKind = (int)original.Kind;
+                state.WindowedGameOptimizationOriginalValue = original.Value;
                 state.WindowedGameOptimizationOriginalEntries = originalEntries;
                 state.WindowedGameOptimizationOverrideActive = true;
                 SaveState(state);
@@ -338,16 +340,10 @@ internal static partial class WindowsGamingOptimizations
                 {
                     try
                     {
-                        UpdateStringSetting(
-                            keyPath,
-                            valueName,
-                            settingName,
-                            originalEntries,
-                            original.Exists,
-                            original.Kind
-                        );
+                        RestoreWindowedGameOptimizationOriginal(original);
                         state.WindowedGameOptimizationOverrideActive = false;
                         state.WindowedGameOptimizationOriginalValueExists = false;
+                        state.WindowedGameOptimizationOriginalValue = "";
                         state.WindowedGameOptimizationOriginalEntries = [];
                         SaveState(state);
                     }
@@ -373,10 +369,12 @@ internal static partial class WindowsGamingOptimizations
                 settingName,
                 state.WindowedGameOptimizationOriginalEntries,
                 state.WindowedGameOptimizationOriginalValueExists,
-                originalKind
+                originalKind,
+                state.WindowedGameOptimizationOriginalValue
             );
             state.WindowedGameOptimizationOverrideActive = false;
             state.WindowedGameOptimizationOriginalValueExists = false;
+            state.WindowedGameOptimizationOriginalValue = "";
             state.WindowedGameOptimizationOriginalEntries = [];
             SaveState(state);
         }
@@ -562,17 +560,33 @@ internal static partial class WindowsGamingOptimizations
         return separator > 0 && entry[..separator].Trim().Equals(settingName, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static void RestoreWindowedGameOptimizationOriginal(RegistryStringSnapshot original)
+    {
+        const string keyPath = @"Software\Microsoft\DirectX\UserGpuPreferences";
+        const string valueName = "DirectXUserGlobalSettings";
+        if (original.Exists)
+        {
+            WriteString(keyPath, valueName, original.Value, original.Kind);
+            return;
+        }
+
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(keyPath, writable: true);
+        key?.DeleteValue(valueName, throwOnMissingValue: false);
+    }
+
     private static void UpdateStringSetting(
         string keyPath,
         string valueName,
         string settingName,
         IReadOnlyList<string> replacementEntries,
         bool originalValueExisted,
-        RegistryValueKind originalValueKind
+        RegistryValueKind originalValueKind,
+        string originalValue
     )
     {
         RegistryStringSnapshot current = ReadString(keyPath, valueName);
-        List<string> entries = current.Value
+        string baseValue = current.Exists ? current.Value : originalValueExisted ? originalValue : "";
+        List<string> entries = baseValue
             .Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Where(entry => !IsSettingEntry(entry, settingName))
             .ToList();
