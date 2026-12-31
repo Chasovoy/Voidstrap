@@ -441,8 +441,40 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             }
             return;
         }
-        int processorCount = ProcessorCount;
         int pointerBits = IntPtr.Size * 8;
+        if (Platform.UsesLinuxHost)
+        {
+            IReadOnlyList<int> onlineCpus = Voidstrap.Core.CpuTopology.OnlineCpus;
+            if (limit.Value >= onlineCpus.Count)
+            {
+                RestoreCpuAffinity(process, originalAffinity);
+                return;
+            }
+
+            IReadOnlyList<int> selectedCpus = Voidstrap.Core.CpuTopology.Select(limit.Value);
+            if (selectedCpus.Count != limit.Value || selectedCpus.Any(cpu => cpu < 0 || cpu >= pointerBits))
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology cannot be represented by the process affinity mask");
+                return;
+            }
+
+            ulong linuxMask = 0;
+            foreach (int cpu in selectedCpus)
+                linuxMask |= 1UL << cpu;
+
+            try
+            {
+                process.ProcessorAffinity = new IntPtr(unchecked((long)linuxMask));
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors using the online CPU topology");
+            }
+            catch (Exception ex)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit change failed: " + ex.Message);
+            }
+            return;
+        }
+
+        int processorCount = ProcessorCount;
         if (processorCount > pointerBits)
         {
             App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because this system uses Windows processor groups");
@@ -450,17 +482,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
         if (limit.Value >= processorCount)
         {
-            if (originalAffinity.HasValue)
-            {
-                try
-                {
-                    process.ProcessorAffinity = originalAffinity.Value;
-                }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
-                }
-            }
+            RestoreCpuAffinity(process, originalAffinity);
             return;
         }
         try
@@ -472,6 +494,20 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         catch (Exception ex)
         {
             App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit change failed: " + ex.Message);
+        }
+    }
+
+    private static void RestoreCpuAffinity(Process process, IntPtr? originalAffinity)
+    {
+        if (!originalAffinity.HasValue)
+            return;
+        try
+        {
+            process.ProcessorAffinity = originalAffinity.Value;
+        }
+        catch (Exception ex)
+        {
+            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
         }
     }
 
