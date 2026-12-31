@@ -120,7 +120,18 @@ public sealed class SelectiveProfilesWindow : Window
                 return;
             }
 
-            SelectiveSettingsProfiles.Save(_name.Text, selected);
+            string profileName = _name.Text.Trim();
+            if (SelectiveSettingsProfiles.List().Contains(profileName, StringComparer.OrdinalIgnoreCase)
+                && MessageBox.Show(
+                    this,
+                    string.Format(_russian ? "Профиль «{0}» уже существует. Перезаписать его?" : "Profile “{0}” already exists. Overwrite it?", profileName),
+                    Title,
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question
+                ) != MessageBoxResult.Yes)
+                return;
+
+            SelectiveSettingsProfiles.Save(profileName, selected);
             RefreshProfiles(_russian ? "Профиль сохранён." : "Profile saved.");
         }
         catch (Exception ex)
@@ -144,7 +155,18 @@ public sealed class SelectiveProfilesWindow : Window
 
         try
         {
-            string name = SelectiveSettingsProfiles.Import(dialog.FileName);
+            string name = Path.GetFileNameWithoutExtension(dialog.FileName);
+            if (SelectiveSettingsProfiles.List().Contains(name, StringComparer.OrdinalIgnoreCase)
+                && MessageBox.Show(
+                    this,
+                    string.Format(_russian ? "Профиль «{0}» уже существует. Перезаписать его?" : "Profile “{0}” already exists. Overwrite it?", name),
+                    Title,
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question
+                ) != MessageBoxResult.Yes)
+                return;
+
+            name = SelectiveSettingsProfiles.Import(dialog.FileName);
             RefreshProfiles(string.Format(
                 _russian ? "Импортирован профиль «{0}»." : "Imported profile “{0}”.",
                 name
