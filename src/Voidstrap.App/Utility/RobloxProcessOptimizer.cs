@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -452,15 +453,22 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             }
 
             IReadOnlyList<int> selectedCpus = Voidstrap.Core.CpuTopology.Select(limit.Value);
-            if (selectedCpus.Count != limit.Value || selectedCpus.Any(cpu => cpu < 0 || cpu >= pointerBits))
+            if (selectedCpus.Count != limit.Value)
             {
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology cannot be represented by the process affinity mask");
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology is incomplete");
                 return;
             }
 
             ulong linuxMask = 0;
             foreach (int cpu in selectedCpus)
+            {
+                if (cpu < 0 || cpu >= pointerBits)
+                {
+                    App.Logger.WriteLine("RobloxProcessOptimizer", "Linux CPU limit skipped because the selected CPU topology cannot be represented by the process affinity mask");
+                    return;
+                }
                 linuxMask |= 1UL << cpu;
+            }
 
             try
             {
