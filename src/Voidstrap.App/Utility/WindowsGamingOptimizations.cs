@@ -334,7 +334,15 @@ internal static partial class WindowsGamingOptimizations
                 SaveState(state);
                 try
                 {
-                    UpdateStringSetting(keyPath, valueName, settingName, ["SwapEffectUpgradeEnable=1"], original.Exists, original.Kind);
+                    UpdateStringSetting(
+                        keyPath,
+                        valueName,
+                        settingName,
+                        ["SwapEffectUpgradeEnable=1"],
+                        original.Exists,
+                        original.Kind,
+                        original.Value
+                    );
                 }
                 catch (Exception applyFailure)
                 {
