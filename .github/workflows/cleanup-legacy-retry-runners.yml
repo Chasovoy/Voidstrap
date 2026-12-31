@@ -24,6 +24,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [[ -z "$CUTOFF" ]]; then
+            echo "Missing commit timestamp; refusing to cancel workflow runs."
+            exit 1
+          fi
+          cutoff_epoch=$(date -u -d "$CUTOFF" +%s)
+
           workflow="repos/$REPO/actions/workflows/retry-unassigned-runners.yml/runs"
           runs=$(gh api --paginate "$workflow?per_page=100" --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress") | [.id, .created_at] | @tsv')
 
@@ -35,10 +41,11 @@ jobs:
           cancelled=0
           while IFS=$'\t' read -r run_id created_at; do
             [[ -n "$run_id" ]] || continue
+            created_epoch=$(date -u -d "$created_at" +%s)
 
             # Only cancel runs created before this main-branch commit. A new
             # event-driven retry handler started after the commit is untouched.
-            if [[ "$created_at" < "$CUTOFF" ]]; then
+            if (( created_epoch < cutoff_epoch )); then
               echo "Cancelling legacy retry run $run_id (created $created_at)."
               gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" >/dev/null
               cancelled=$((cancelled + 1))
