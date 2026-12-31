@@ -69,6 +69,8 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private readonly Dictionary<int, Dictionary<int, IoPriorityState>> _ioPrioritiesByProcess = [];
 
+    private readonly Dictionary<int, HashSet<int>> _ioPriorityExternalOverridesByProcess = [];
+
     private readonly HashSet<int> _ioPriorityApplyFailures = [];
 
     private readonly HashSet<int> _ioPriorityRestoreFailures = [];
@@ -199,13 +201,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         int desired = (2 << 13); // Best-effort class, priority 0.
         foreach (int processId in activePids)
         {
+            IReadOnlyList<int> threadIds = LinuxSoberResources.GetThreadIds(processId);
             if (!boost)
             {
+                _ioPriorityExternalOverridesByProcess.Remove(processId);
                 RestoreIoPriorityForProcess(processId);
                 continue;
             }
-
-            IReadOnlyList<int> threadIds = LinuxSoberResources.GetThreadIds(processId);
             if (threadIds.Count == 0)
                 continue;
 
@@ -214,13 +216,23 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 tracked = [];
                 _ioPrioritiesByProcess[processId] = tracked;
             }
+            if (!_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out HashSet<int>? externallyManaged))
+            {
+                externallyManaged = [];
+                _ioPriorityExternalOverridesByProcess[processId] = externallyManaged;
+            }
 
             HashSet<int> activeTids = threadIds.ToHashSet();
             foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
                 tracked.Remove(staleTid);
+            externallyManaged.RemoveWhere(tid => !activeTids.Contains(tid));
 
+            bool appliedAny = false;
             foreach (int threadId in activeTids)
             {
+                if (externallyManaged.Contains(threadId))
+                    continue;
+
                 if (tracked.TryGetValue(threadId, out IoPriorityState? appliedState))
                 {
                     if (!LinuxSoberResources.TryGetIoPriority(threadId, out int current))
@@ -229,9 +241,11 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                     if (current == appliedState.Applied)
                         continue;
 
-                    // Another scheduler changed this task after Voidstrap. Do not
-                    // overwrite that change or restore a stale value later.
+                    // Another scheduler changed this task after Voidstrap. Preserve
+                    // its new value and do not reapply our override until re-enabled.
                     tracked.Remove(threadId);
+                    externallyManaged.Add(threadId);
+                    continue;
                 }
 
                 if (!LinuxSoberResources.TryGetIoPriority(threadId, out int original))
@@ -257,6 +271,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                         Original = original,
                         Applied = desired
                     };
+                    appliedAny = true;
                     _ioPriorityApplyFailures.Remove(processId);
                     _ioPriorityRestoreFailures.Remove(processId);
                 }
@@ -271,24 +286,38 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
             if (tracked.Count == 0)
                 _ioPrioritiesByProcess.Remove(processId);
-            else if (tracked.Values.Any(value => value.Applied == desired))
+            if (appliedAny)
                 App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " threads to best-effort class 0");
         }
     }
 
     private void RestoreIoPriorityForProcess(int processId)
     {
-        if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
-            return;
-
         if (!ProcessScan.IsAlive(processId))
         {
             _ioPrioritiesByProcess.Remove(processId);
+            _ioPriorityExternalOverridesByProcess.Remove(processId);
             _ioPriorityRestoreFailures.Remove(processId);
             return;
         }
 
         HashSet<int> activeTids = LinuxSoberResources.GetThreadIds(processId).ToHashSet();
+        if (activeTids.Count == 0)
+            return;
+
+        if (_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out HashSet<int>? externallyManaged))
+        {
+            externallyManaged.RemoveWhere(tid => !activeTids.Contains(tid));
+            if (externallyManaged.Count == 0)
+                _ioPriorityExternalOverridesByProcess.Remove(processId);
+        }
+
+        if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
+        {
+            _ioPriorityRestoreFailures.Remove(processId);
+            return;
+        }
+
         foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
             tracked.Remove(staleTid);
 
@@ -303,6 +332,12 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             {
                 // A later tool changed this task; preserve its new value.
                 tracked.Remove(threadId);
+                if (!_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out externallyManaged))
+                {
+                    externallyManaged = [];
+                    _ioPriorityExternalOverridesByProcess[processId] = externallyManaged;
+                }
+                externallyManaged.Add(threadId);
                 continue;
             }
 
