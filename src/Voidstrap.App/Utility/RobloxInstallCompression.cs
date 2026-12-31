@@ -29,6 +29,12 @@ internal static partial class RobloxInstallCompression
 
     private static readonly ParallelOptions Workers = new() { MaxDegreeOfParallelism = Environment.ProcessorCount };
 
+    private static readonly EnumerationOptions InstallFiles = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+    };
+
     public static bool Supported => Platform.IsWindows;
 
     public static IEnumerable<IAppData> Installs()
@@ -55,12 +61,25 @@ internal static partial class RobloxInstallCompression
             return false;
         try
         {
+            if ((File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
+            {
+                App.Logger.WriteLine(LOG_IDENT, "The Roblox executable is a reparse point, leaving the linked target untouched");
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            App.Logger.WriteLine(LOG_IDENT, "Could not inspect the Roblox executable: " + ex.Message);
+            return false;
+        }
+        try
+        {
             Stopwatch clock = Stopwatch.StartNew();
             int skipped = 0;
             bool supported = true;
             Parallel.ForEach(
                 Directory
-                    .EnumerateFiles(data.Directory, "*", SearchOption.AllDirectories)
+                    .EnumerateFiles(data.Directory, "*", InstallFiles)
                     .Where(file => !string.Equals(file, executable, StringComparison.OrdinalIgnoreCase)),
                 Workers,
                 (file, loop) =>
@@ -111,7 +130,7 @@ internal static partial class RobloxInstallCompression
         {
             return Installs()
                 .Where(static data => File.Exists(data.ExecutablePath))
-                .SelectMany(static data => new DirectoryInfo(data.Directory).EnumerateFiles("*", SearchOption.AllDirectories))
+                .SelectMany(static data => new DirectoryInfo(data.Directory).EnumerateFiles("*", InstallFiles))
                 .Sum(static file => Math.Max(0, file.Length - SizeOnDisk(file)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
