@@ -15,17 +15,25 @@ public static class CpuTopology
 
 	private static readonly Lazy<int[]> Isolated = new(ReadIsolated);
 
+	private static readonly Lazy<int[]> Affinity = new(ReadAffinity);
+
 	public static IReadOnlyList<int> OnlineCpus => Online.Value;
 
 	public static IReadOnlyList<int> IsolatedCpus => Isolated.Value;
 
+	/// <summary>Online CPUs allowed for this process and representable by Process.ProcessorAffinity.</summary>
+	public static IReadOnlyList<int> AffinityCpus => Affinity.Value;
+
 	public static IReadOnlyList<int> Select(int count)
 	{
-		int[] online = Online.Value;
-		int[] isolated = Isolated.Value;
+		int[] available = Affinity.Value;
+		if (available.Length == 0)
+			return [];
+
+		int[] isolated = Isolated.Value.Intersect(available).ToArray();
 		return isolated
-			.Concat(online.Except(isolated).Reverse())
-			.Take(Math.Clamp(count, 1, online.Length))
+			.Concat(available.Except(isolated).Reverse())
+			.Take(Math.Clamp(count, 1, available.Length))
 			.Order()
 			.ToArray();
 	}
@@ -53,7 +61,41 @@ public static class CpuTopology
 	private static int[] ReadOnline()
 	{
 		int[] online = ReadList("online");
-		return online.Length > 0 ? online : Enumerable.Range(0, Environment.ProcessorCount).ToArray();
+		if (online.Length > 0)
+			return online;
+
+		int[] allowed = ReadProcessAllowed();
+		return allowed.Length > 0 ? allowed : Enumerable.Range(0, Environment.ProcessorCount).ToArray();
+	}
+
+	private static int[] ReadAffinity()
+	{
+		int[] online = Online.Value;
+		int[] allowed = ReadProcessAllowed();
+		IEnumerable<int> available = allowed.Length > 0 ? allowed.Intersect(online) : online;
+		int pointerBits = IntPtr.Size * 8;
+		return available.Where(cpu => cpu >= 0 && cpu < pointerBits).Distinct().Order().ToArray();
+	}
+
+	private static int[] ReadProcessAllowed()
+	{
+		if (!HostSystem.UsesLinuxHost)
+			return [];
+
+		const string Prefix = "Cpus_allowed_list:";
+		try
+		{
+			foreach (string line in File.ReadLines("/proc/self/status"))
+			{
+				if (line.StartsWith(Prefix, StringComparison.Ordinal))
+					return ParseList(line[Prefix.Length..]);
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+		}
+
+		return [];
 	}
 
 	private static int[] ReadIsolated()
