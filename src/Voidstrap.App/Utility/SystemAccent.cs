@@ -227,6 +227,10 @@ internal static partial class SystemAccent
         return true;
     }
 
+    internal static bool IsValidCustomGradient(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+        || (value.Split(';').Length <= ThemeGradient.MaximumStops + 1 && TryParseGradient(value, out _));
+
     internal static ThemeGradient CreateDefaultGradient()
     {
         Color start = Get();
