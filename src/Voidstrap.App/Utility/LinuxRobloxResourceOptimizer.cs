@@ -41,8 +41,6 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private sealed class ProcessAffinityState
     {
-        public byte[] DefaultOriginalMask { get; set; } = [];
-
         public Dictionary<int, byte[]> OriginalThreadMasks { get; } = [];
 
         public Dictionary<int, byte[]> AppliedThreadMasks { get; } = [];
@@ -248,10 +246,6 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 state = new ProcessAffinityState();
                 foreach (KeyValuePair<int, byte[]> pair in original)
                     state.OriginalThreadMasks[pair.Key] = (byte[])pair.Value.Clone();
-                state.DefaultOriginalMask =
-                    original.TryGetValue(processId, out byte[]? leaderMask)
-                        ? (byte[])leaderMask.Clone()
-                        : (byte[])original.OrderBy(pair => pair.Key).First().Value.Clone();
                 _affinitiesByPid[processId] = state;
                 _affinityCaptureFailures.Remove(processId);
             }
@@ -276,11 +270,16 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             {
                 if (!state.OriginalThreadMasks.TryGetValue(current.Key, out byte[]? originalMask))
                 {
-                    // New Linux threads inherit their creator's current mask. Use the process's
-                    // captured launch mask as the safe restoration baseline instead of capturing
-                    // a potentially already-limited mask.
-                    originalMask = (byte[])state.DefaultOriginalMask.Clone();
+                    // New threads inherit the creator's current mask. Infer the creator's
+                    // original mask from a tracked thread with the same applied mask; if that
+                    // is ambiguous, use only the intersection of those original masks.
+                    originalMask = TryResolveNewThreadOriginalMask(current.Value, state);
+                    if (originalMask == null)
+                        continue;
+
                     state.OriginalThreadMasks[current.Key] = originalMask;
+                    if (!current.Value.SequenceEqual(originalMask))
+                        state.AppliedThreadMasks[current.Key] = (byte[])current.Value.Clone();
                 }
 
                 IReadOnlyList<int> allowedCpus = GetAllowedCpus(originalMask);
@@ -341,6 +340,36 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 App.Logger.WriteLine(LogIdent, "CPU affinity could not be applied to process " + processId + "; the optimizer will retry");
             }
         }
+    }
+
+    private static byte[]? TryResolveNewThreadOriginalMask(byte[] currentMask, ProcessAffinityState state)
+    {
+        List<byte[]> inheritedFrom = [];
+        foreach (KeyValuePair<int, byte[]> applied in state.AppliedThreadMasks)
+        {
+            if (
+                applied.Value.SequenceEqual(currentMask)
+                && state.OriginalThreadMasks.TryGetValue(applied.Key, out byte[]? original)
+            )
+            {
+                inheritedFrom.Add(original);
+            }
+        }
+
+        if (inheritedFrom.Count == 0)
+            return (byte[])currentMask.Clone();
+
+        int length = inheritedFrom.Min(mask => mask.Length);
+        byte[] common = new byte[length];
+        for (int index = 0; index < length; index++)
+        {
+            byte value = inheritedFrom[0][index];
+            for (int candidate = 1; candidate < inheritedFrom.Count; candidate++)
+                value &= inheritedFrom[candidate][index];
+            common[index] = value;
+        }
+
+        return common.Any(value => value != 0) ? common : null;
     }
 
     private static IReadOnlyList<int> GetAllowedCpus(byte[] affinityMask)
@@ -406,16 +435,25 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             return;
         }
 
-        // Restore every live thread. Threads created since the last scan may have
-        // inherited the limited mask from their creator, so use the captured
-        // process baseline when their individual pre-optimization mask is unknown.
+        // A new thread may have inherited an already-limited mask since the previous
+        // poll. Infer its baseline from a tracked parent thread when possible; never
+        // broaden an unknown thread's allowed CPUs by guessing.
         Dictionary<int, byte[]> restoreMasks = [];
-        foreach (int threadId in currentThreadIds)
+        foreach (KeyValuePair<int, byte[]> current in currentThreads)
         {
-            byte[] originalMask = state.OriginalThreadMasks.TryGetValue(threadId, out byte[]? captured)
-                ? captured
-                : state.DefaultOriginalMask;
-            restoreMasks[threadId] = originalMask;
+            if (!state.OriginalThreadMasks.TryGetValue(current.Key, out byte[]? originalMask))
+            {
+                originalMask = TryResolveNewThreadOriginalMask(current.Value, state);
+                if (originalMask == null)
+                    continue;
+
+                state.OriginalThreadMasks[current.Key] = originalMask;
+                if (!current.Value.SequenceEqual(originalMask))
+                    state.AppliedThreadMasks[current.Key] = (byte[])current.Value.Clone();
+            }
+
+            if (state.AppliedThreadMasks.ContainsKey(current.Key))
+                restoreMasks[current.Key] = originalMask;
         }
 
         HashSet<int> restoredThreads = LinuxSoberResources.ApplyThreadAffinities(restoreMasks);
