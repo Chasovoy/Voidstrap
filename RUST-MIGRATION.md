@@ -1,0 +1,164 @@
+# Rust migration assessment and roadmap
+
+**Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
+**Baseline:** \`main\` at \`631d8eee3a35bc2fb07207416d89f9119b6e2dc1\` (the \`extended-2\` release commit)  
+**Status:** proposal and technical assessment only; this document does not start or claim completion of a rewrite.
+
+## Executive conclusion
+
+A gradual transition to Rust is technically realistic. The repository already contains several Rust libraries, a Rust Windows bootstrap executable, an Android Rust workspace, and .NET-to-Rust native bindings. This is a much better starting point than a project with no Rust infrastructure.
+
+However, the main desktop application is still a large .NET codebase. Its Windows UI uses WPF and Windows Forms; the cross-platform desktop build relies on the LibreWPF SDK and platform-specific .NET projects. The fork-specific Control Center, settings services, CLI, bootstrapper, integrations, and much of the inherited launcher logic remain in C#.
+
+The sensible path is **Rust core first, Rust platform services next, and a Rust UI only after a working prototype**. Keep the existing desktop UI and its user data working while each subsystem is replaced behind a stable boundary. Rewriting everything at once would create a second launcher before the first one has a reliable migration path.
+
+Rust is not automatically a performance upgrade for every launcher operation. Most launcher work is file, network, operating-system, and UI orchestration. The strongest reasons to move are a coherent native architecture, stronger memory-safety guarantees in newly written code, fewer managed-runtime dependencies in the eventual application, and one language for the core and platform layers.
+
+## 1. What the repository contains today
+
+This inventory is based on the baseline commit above. File counts are approximate repository-tree counts and include inherited or vendored material; they are not counts of fork-authored code.
+
+- The repository tree contains roughly 1,460 C# source files, 180 XAML files, and 100 Rust source files.
+- The solution has 13 C# project files. The main application is \`src/Voidstrap.App\`; shared and platform layers include \`Voidstrap.Core\`, \`Voidstrap.Platform.Abstractions\`, \`Voidstrap.Platform.Windows\`, \`Voidstrap.Platform.Linux\`, \`Voidstrap.Platform.MacOS\`, and the desktop projects.
+- The Windows application project targets .NET and uses WPF and Windows Forms. The cross-platform desktop project uses \`LibreWPF.Sdk\` and custom build logic to support non-Windows targets.
+- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
+- There is also a Rust project under \`src/VirtualDisplay\` and a separate Android Rust workspace under \`android/rust\`, with its own core/helper crates and vendored PPMd implementation.
+
+Several native boundaries are already in active use:
+
+- C# wrappers such as \`NativePackageExtractor\`, \`NativeStateLoader\`, and \`NativeImaging\` call Rust libraries through .NET \`LibraryImport\`.
+- The clipper has a C# interop layer and a Rust \`voidclip\` library that exports a C ABI.
+- Rust libraries expose version/status functions and explicit buffer-release functions in places where memory crosses the language boundary.
+- The cross-platform MSBuild project invokes Cargo build scripts for native libraries, including Linux builds through WSL when applicable.
+
+This proves that Rust interoperability is already practical in the project. It does **not** mean that the desktop application itself is already Rust-based.
+
+## 2. What “the project is in Rust” should mean
+
+There are two different end states:
+
+1. **Rust core with a temporary .NET shell.** Business logic, file formats, process management, and platform services move to Rust, while WPF/LibreWPF remains the UI. This is a useful migration stage, but the shipped application still depends on .NET.
+2. **Rust desktop application.** The application entry point, core services, platform integrations, CLI, and UI are Rust-based. C/C++ and other third-party components may still exist where required; “Rust application” does not mean every dependency in the ecosystem must itself be written in Rust.
+
+Because the goal is for Voidstrap to become a Rust project, stage 1 should be treated as an intermediate compatibility layer, not the final destination. The .NET UI must eventually be replaced if eliminating .NET from the main desktop application is a firm requirement.
+
+## 3. Recommended target architecture
+
+A future layout could look like this:
+
+- \`crates/voidstrap-core\`: settings model, schema/version migration, presets, diagnostics, validation, and other platform-independent domain logic.
+- \`crates/voidstrap-platform\`: common platform contracts and capability reporting.
+- \`crates/voidstrap-platform-windows\`, \`...-linux\`, \`...-macos\`: operating-system-specific operations, with explicit support boundaries.
+- \`crates/voidstrap-cli\`: command-line commands that reuse the same core services as the GUI.
+- \`crates/voidstrap-app\`: application lifecycle, update orchestration, IPC, and window management.
+- \`crates/voidstrap-ui\`: the selected Rust UI framework and UI state.
+- Existing native crates remain separate initially. Consolidate them into a workspace only when their ownership, feature flags, target matrix, and release process are clear.
+
+Do not create all these crates immediately. This is a target boundary map, not a request for a large empty scaffolding commit. First identify stable module contracts and migrate one end-to-end feature.
+
+## 4. Migration stages
+
+### Stage 0 — establish compatibility contracts
+
+Before moving code:
+
+- inventory user-visible features, settings keys, file locations, registry/protocol registrations, CLI commands, and update/uninstall behavior;
+- add golden tests for existing settings files and representative user configurations;
+- record the existing behavior of presets, Safe Fixes, profiles, mod extraction, and platform services;
+- separate fork-owned code from inherited upstream code and third-party submodules;
+- define what must remain compatible across upgrades.
+
+**Gate:** a test suite can detect a change that loses, renames, or silently rewrites existing user data.
+
+### Stage 1 — standardize the existing Rust boundary
+
+Reuse the current Rust libraries instead of replacing them just to create a new architecture.
+
+- Define a documented ABI for each library: version, input encoding, output encoding, error codes, cancellation, thread-safety, and memory ownership.
+- Prefer opaque handles or caller-owned buffers for longer-lived objects. Never let a Rust allocation be freed by the .NET runtime or vice versa.
+- Keep panics from crossing an \`extern "C"\` boundary; convert them to a documented error result.
+- Add tests for invalid pointers/lengths, oversized input, cancellation, concurrent calls, missing native libraries, and fallback behavior.
+- Make the managed fallback and the native implementation produce the same observable result where both are supported.
+
+The current \`LibraryImport\` wrappers are a good starting point. Do not spread ad-hoc P/Invoke declarations through UI code. Keep interop in a small, testable adapter layer.
+
+**Gate:** native libraries can be updated independently without changing user-visible behavior or destabilizing the application.
+
+### Stage 2 — move deterministic shared logic
+
+Start with logic that has few operating-system dependencies and can be tested using input/output fixtures. Suitable candidates include:
+
+- settings schema validation and versioned migration;
+- preset definitions, preview generation, and allowlisted Safe Fixes;
+- diagnostic rule evaluation and serialization of diagnostic results;
+- settings-profile import/export and compatibility checks;
+- pure parts of archive/path validation that are not already covered by \`voidpkg\`.
+
+Keep the current C# UI temporarily. It should call a Rust service rather than contain a second implementation of the same rules. Avoid maintaining duplicate C# and Rust rule engines after a migration slice has passed its parity tests.
+
+### Stage 3 — move platform services one at a time
+
+Move OS-specific operations behind the existing platform abstraction boundaries. Candidate areas include process inspection, CPU affinity, process priority, file-system cleanup, registry/power/game-mode operations on Windows, and resource controls on Linux.
+
+Do not pretend that all platforms expose the same capabilities. Each Rust platform implementation should return an explicit capability/result and a useful unsupported reason. Preserve restore/rollback behavior for settings that change machine-wide state.
+
+Windows should be the first reference platform because the current published release is Windows x64. Linux and macOS ports should follow with their own targeted tests; they should not be inferred from a successful Windows build.
+
+### Stage 4 — move application orchestration and CLI
+
+Once the core and platform services have stable interfaces, port the command-line surface and application lifecycle. Keep command names, arguments, exit codes, update channels, deep links, and user-data paths compatible where practical.
+
+This stage should also replace the current .NET bootstrap/runtime selection path. The repository already has a Rust \`voidlauncher\`, but it currently launches the .NET application; it is not yet a replacement for the whole application runtime.
+
+### Stage 5 — choose and prototype the Rust UI
+
+This is likely the largest and riskiest part of a full rewrite. WPF/LibreWPF currently provides a mature UI layer, data binding, windows, dialogs, tray/overlay integrations, and a large existing interface. Rust does not provide a drop-in equivalent for these project-specific controls and behaviors.
+
+Shortlist:
+
+| Option | Fit for this project | Main trade-off |
+| --- | --- | --- |
+| **Slint** | Strong first candidate for a declarative, native Rust UI across Windows, macOS, and Linux. Its \`.slint\` UI language is distinct from Rust source. | Rebuild the existing WPF/XAML controls and validate windowing, accessibility, localization, tray, overlays, and complex settings screens. Review the exact license for the version and distribution model selected. |
+| **iced** | A Rust-first, cross-platform GUI library with a typed, message-driven model. | Build a representative prototype to validate complex desktop widgets, native integrations, and the level of visual customization required. |
+| **Tauri** | Useful if a web UI is acceptable and Rust owns the system/backend logic. | The UI is HTML/CSS/JavaScript or TypeScript rendered in a WebView, so this is not an all-Rust UI. |
+
+References: [Slint](https://github.com/slint-ui/slint) and its [desktop support](https://slint.dev/desktop), [iced](https://github.com/iced-rs/iced), and [Tauri architecture](https://v2.tauri.app/concept/architecture/).
+
+Build a small proof of concept before choosing: main window, navigation, settings editor, data-bound diagnostics, modal confirmation, system tray, notifications, and one platform-specific operation. Compare startup time, memory, accessibility, localization, packaging, theme fidelity, and developer effort. Do not choose a UI framework based only on a demo screenshot.
+
+**Gate:** the prototype can reproduce a representative slice of the existing UI on Windows and at least one other desktop platform without blocking access to required OS APIs.
+
+### Stage 6 — replace the .NET shell and retire compatibility code
+
+Only after feature parity is established:
+
+- switch the normal release entry point to the Rust application;
+- provide a migration path for existing settings and cached data;
+- package and test the Rust application on every platform that is advertised as supported;
+- remove .NET projects and interop only when no shipped feature depends on them;
+- keep the previous build available as a rollback option during the transition.
+
+Do not remove the managed implementation while the Rust implementation is still experimental or missing a platform feature.
+
+## 5. Rules that should not be compromised
+
+1. **No big-bang rewrite.** Migrate vertical slices: one feature, its tests, its compatibility behavior, and its documentation at a time.
+2. **One source of truth per feature.** Once a Rust implementation is accepted, remove or thin the old C# implementation rather than letting both evolve.
+3. **No user-data breakage.** Settings, profiles, accounts, mods, cache, protocol registrations, and update behavior need explicit compatibility tests.
+4. **No unsafe FFI shortcuts.** Define ownership, lifetime, cancellation, thread-safety, and error semantics at every boundary.
+5. **No assumed platform parity.** Windows, Linux, and macOS need explicit capability checks and their own tests.
+6. **Keep upstream attribution and license obligations.** Porting code does not erase the licenses or notices of inherited code and third-party libraries.
+7. **Do not make Stable depend on the rewrite.** The current Windows release can be stabilized separately. Rust migration should be a controlled development track with its own milestones.
+
+## 6. Practical recommendation
+
+Proceed with a **hybrid-to-Rust migration**, with a clear end goal of a Rust desktop application:
+
+1. First harden and document the existing Rust FFI libraries.
+2. Make new fork-specific core features Rust-first where the module is self-contained.
+3. Move shared settings/diagnostic/CLI logic behind Rust service boundaries.
+4. Move operating-system services one platform and capability at a time.
+5. Prototype Slint and iced against the real Control Center requirements; choose only after the prototype.
+6. Replace the WPF/LibreWPF UI and .NET app host as the final major migration, not the first.
+
+This direction is technically feasible and gives the fork a credible route to becoming primarily—and eventually, for its own application code, fully—Rust-based. It is not a small refactor: the UI and inherited integration surface are the dominant cost and risk. The safe decision is to start with a narrow, measurable Rust slice and preserve the current release line until parity is proven.
