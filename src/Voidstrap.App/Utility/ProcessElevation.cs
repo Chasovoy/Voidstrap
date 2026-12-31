@@ -52,11 +52,12 @@ public static class ProcessElevation
         }
     }
 
-    public static bool TryRestartElevated(IEnumerable<string> arguments)
+    public static Process? StartElevated(IEnumerable<string> arguments)
     {
         string? processPath = InstallLocationResolver.ResolveExecutable() ?? Paths.Process;
-        if (string.IsNullOrEmpty(processPath))
-            return false;
+        if (string.IsNullOrWhiteSpace(processPath))
+            throw new InvalidOperationException("The Voidstrap executable path could not be resolved");
+
         ProcessStartInfo startInfo = new ProcessStartInfo
         {
             FileName = processPath,
@@ -65,14 +66,23 @@ public static class ProcessElevation
         };
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
+
         try
         {
-            Process.Start(startInfo);
-            return true;
+            return Process.Start(startInfo);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ERROR_CANCELLED)
         {
-            return false;
+            return null;
+        }
+    }
+
+    public static bool TryRestartElevated(IEnumerable<string> arguments)
+    {
+        try
+        {
+            using Process? process = StartElevated(arguments);
+            return process != null;
         }
         catch
         {
