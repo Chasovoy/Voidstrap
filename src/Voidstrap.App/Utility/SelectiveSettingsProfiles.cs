@@ -97,6 +97,13 @@ internal static class SelectiveSettingsProfiles
             values.Add(propertyName, JsonSerializer.SerializeToElement(value, property.PropertyType, JsonOptions.Compact));
         }
 
+        // Match full Settings Profiles: a pending ClearFont value is authoritative for snapshots.
+        if (values.ContainsKey(nameof(AppSettings.ClearFont))
+            && Voidstrap.UI.RestartNotificationService.TryGetPendingValue("appearance.clearFont", out bool pendingClearFont))
+        {
+            values[nameof(AppSettings.ClearFont)] = JsonSerializer.SerializeToElement(pendingClearFont, JsonOptions.Compact);
+        }
+
         Profile profile = Validate(new Profile
         {
             FormatVersion = CurrentFormatVersion,
