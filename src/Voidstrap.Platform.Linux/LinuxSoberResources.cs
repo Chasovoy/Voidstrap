@@ -108,6 +108,26 @@ public static partial class LinuxSoberResources
 		}
 	}
 
+	private static void StopTimedOutProcess(Process process)
+	{
+		try
+		{
+			if (!process.HasExited)
+				process.Kill(entireProcessTree: true);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+		{
+		}
+
+		try
+		{
+			process.WaitForExit(1000);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+		{
+		}
+	}
+
 	private static bool RunHost(IReadOnlyList<string> arguments, out string output, int timeoutMilliseconds = CommandTimeoutMilliseconds)
 	{
 		output = "";
@@ -136,13 +156,7 @@ public static partial class LinuxSoberResources
 			Task<string> standardError = process.StandardError.ReadToEndAsync();
 			if (!process.WaitForExit(timeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				output = "the host command did not answer in time";
 				return false;
 			}
@@ -431,13 +445,7 @@ public static partial class LinuxSoberResources
 			_ = process.StandardOutput.ReadToEndAsync();
 			if (!process.WaitForExit(CommandTimeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				error = "systemctl did not answer in time";
 				return false;
 			}
