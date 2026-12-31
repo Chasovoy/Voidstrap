@@ -39,6 +39,7 @@ jobs:
           fi
 
           cancelled=0
+          failed=0
           while IFS=$'\t' read -r run_id created_at; do
             [[ -n "$run_id" ]] || continue
             created_epoch=$(date -u -d "$created_at" +%s)
@@ -47,9 +48,13 @@ jobs:
             # event-driven retry handler started after the commit is untouched.
             if (( created_epoch < cutoff_epoch )); then
               echo "Cancelling legacy retry run $run_id (created $created_at)."
-              gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" >/dev/null
-              cancelled=$((cancelled + 1))
+              if gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" >/dev/null; then
+                cancelled=$((cancelled + 1))
+              else
+                echo "Warning: could not cancel legacy run $run_id."
+                failed=$((failed + 1))
+              fi
             fi
           done <<< "$runs"
 
-          echo "Cancelled $cancelled legacy retry run(s)."
+          echo "Cancelled $cancelled legacy retry run(s); $failed cancellation(s) failed."
