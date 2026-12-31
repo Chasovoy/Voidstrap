@@ -2,6 +2,8 @@ name: Extended desktop release
 
 on:
   push:
+    branches:
+      - main
     paths:
       - ".github/workflows/extended-release.yml"
       - "Directory.Build.props"
