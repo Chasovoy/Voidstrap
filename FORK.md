@@ -3,7 +3,8 @@
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Upstream:** [KloBraticc/Voidstrap](https://github.com/KloBraticc/Voidstrap)  
 **Maintainer:** [Chasovoy](https://github.com/Chasovoy)  
-**Fork modifications documented here:** 2026-12-30
+**Fork modifications documented here:** 2026-12-30  
+**Rust migration assessment:** [RUST-MIGRATION.md](RUST-MIGRATION.md)
 
 This is an independent, unofficial fork. It is based on the upstream Voidstrap source and retains the original project attribution and applicable license notices. It is not an official Voidstrap release and is not endorsed by the upstream maintainers or Roblox.
 
@@ -168,7 +169,9 @@ The canonical output is `PublishedBuilds\\Windows\\Voidstrap.exe`. The current W
 
 ### Current published pre-release
 
-The repository currently publishes [`extended-1`](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-1), a Windows x64 pre-release published on December 30, 2026. It contains `Voidstrap-Windows-x64.zip` and `Voidstrap-Windows-x64.zip.sha256`. Its target commit is `4065087d969dbc40f12f020a7118d52be1029f9f`, which includes the first Control Center, six presets, CLI, and Safe Fixes. It does not include the newer interactive Control workspace changes still being reviewed in the feature PR.
+The current published pre-release is [`extended-2`](https://github.com/Chasovoy/Voidstrap/releases/tag/extended-2), published on December 31, 2026 from commit `631d8eee3a35bc2fb07207416d89f9119b6e2dc1`. It contains the current `main` branch state at that commit, including the interactive Control Center, selective settings profiles, hardened managed-mod ZIP extraction, and safe handling of managed-mod store lock timeouts. The release assets are `Voidstrap-Windows-x64.zip` and `Voidstrap-Windows-x64.zip.sha256`.
+
+This is a Windows x64 ZIP package, not a setup installer. The executable is unsigned and requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). The release is marked as a pre-release; the label does not mean that the published archive is an Actions-only artifact. Verify the ZIP with the accompanying SHA-256 file before running it. Changes in open pull requests are not part of this release unless merged into the target commit.
 
 ### Publish a Windows x64 fork release
 
@@ -208,6 +211,7 @@ The following are not claimed as finished features:
 - a unified, compatibility-aware workspace over the inherited Mods, Mod Packs, Extensions, Mod Generator, and Rojo Studio scripting integrations;
 - per-setting change history and selective rollback beyond the inherited full Settings Profiles mechanism;
 - a public release workflow for Linux, macOS, or Android.
+- a progressive migration of the desktop application, shared logic, and platform services to Rust. The current desktop application is still .NET; existing Rust crates are native components, not a completed application rewrite. See [RUST-MIGRATION.md](RUST-MIGRATION.md) for the architecture assessment and proposed stages.
 
 These are possible development areas, not promises that every requested feature will be implemented. Any future mod or script functionality must respect the upstream architecture, Roblox rules, operating-system security, and the licenses of the relevant components.
 
