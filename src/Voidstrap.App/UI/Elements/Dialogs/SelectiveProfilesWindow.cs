@@ -208,8 +208,8 @@ public sealed class SelectiveProfilesWindow : Window
         try
         {
             SelectiveSettingsProfiles.Profile profile = SelectiveSettingsProfiles.Read(name);
-            IReadOnlyList<SelectiveSettingsProfiles.SettingChange> changes =
-                SelectiveSettingsProfiles.Preview(profile, App.Settings.Prop);
+            SelectiveSettingsProfiles.PreviewResult preview = SelectiveSettingsProfiles.Preview(profile);
+            IReadOnlyList<SelectiveSettingsProfiles.SettingChange> changes = preview.Changes;
 
             if (changes.Count == 0)
             {
@@ -234,7 +234,7 @@ public sealed class SelectiveProfilesWindow : Window
             if (MessageBox.Show(this, prompt, Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
-            SelectiveSettingsProfiles.Apply(profile);
+            SelectiveSettingsProfiles.Apply(profile, preview.SettingsSnapshot);
             Applied?.Invoke(this, EventArgs.Empty);
             MessageBoxResult restart = MessageBox.Show(
                 this,
