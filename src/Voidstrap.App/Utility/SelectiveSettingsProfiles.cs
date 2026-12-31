@@ -55,6 +55,7 @@ internal static class SelectiveSettingsProfiles
             ["Appearance"] =
             [
                 "Theme2",
+                "UiZoomPercent",
                 "CustomAccentColor",
                 "CustomAccentGradient",
                 "WindowBackdrop",
@@ -101,8 +102,9 @@ internal static class SelectiveSettingsProfiles
             Values = values,
         });
 
+        string profileName = ResolveExistingProfileName(name);
         Directory.CreateDirectory(DirectoryPath);
-        JsonFile.SerializeAtomic(SettingsProfiles.GetPath(DirectoryPath, name), profile, JsonOptions.Indented);
+        JsonFile.SerializeAtomic(SettingsProfiles.GetPath(DirectoryPath, profileName), profile, JsonOptions.Indented);
     }
 
     public static Profile Read(string name) =>
@@ -141,7 +143,7 @@ internal static class SelectiveSettingsProfiles
     public static string Import(string sourcePath)
     {
         Profile profile = ReadFile(sourcePath);
-        string name = Path.GetFileNameWithoutExtension(sourcePath);
+        string name = ResolveExistingProfileName(Path.GetFileNameWithoutExtension(sourcePath));
         string destination = SettingsProfiles.GetPath(DirectoryPath, name);
         Directory.CreateDirectory(DirectoryPath);
         JsonFile.SerializeAtomic(destination, profile, JsonOptions.Indented);
@@ -259,6 +261,8 @@ internal static class SelectiveSettingsProfiles
             object? result = JsonSerializer.Deserialize(value.GetRawText(), property.PropertyType, JsonOptions.Tolerant);
             if (result is null && property.PropertyType.IsValueType && Nullable.GetUnderlyingType(property.PropertyType) is null)
                 throw new InvalidDataException("A required setting cannot be null: " + property.Name);
+            if (property.Name == "RobloxMemoryLimitMb" && result is int memoryLimit)
+                result = RobloxMemoryLimit.Clamp(memoryLimit);
             return result;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or FormatException or OverflowException)
@@ -270,7 +274,11 @@ internal static class SelectiveSettingsProfiles
     private static void ValidateSettingValue(string propertyName, object? value)
     {
         if (value is null)
+        {
+            if (propertyName is "PriorityLimit" or "SelectedCpuPriority")
+                throw new InvalidDataException("A required setting cannot be null: " + propertyName);
             return;
+        }
 
         if (propertyName is "Theme2" or "WindowBackdrop" or "WindowCornerStyle")
         {
@@ -284,22 +292,80 @@ internal static class SelectiveSettingsProfiles
             int maximumLength = propertyName == "CustomAccentGradient" ? 4096 : 64;
             if (text.Length > maximumLength || text.Any(char.IsControl))
                 throw new InvalidDataException("Invalid text value for setting: " + propertyName);
+
+            if (propertyName == "CustomAccentColor" && !SystemAccent.IsValidCustomColor(text))
+                throw new InvalidDataException("Invalid custom accent color.");
+
+            if (propertyName == "CustomAccentGradient" && !SystemAccent.TryParseGradient(text, out _))
+                throw new InvalidDataException("Invalid custom accent gradient.");
+
+            if (propertyName == "PriorityLimit"
+                && !new[] { "Normal", "Above Normal", "AboveNormal", "Below Normal", "BelowNormal", "High", "Realtime", "Low", "Idle" }
+                    .Contains(text, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("Unsupported Roblox process priority.");
+
+            if (propertyName == "SelectedCpuPriority" && !IsValidCpuSelection(text))
+                throw new InvalidDataException("Unsupported Roblox CPU affinity selection.");
         }
 
         if (propertyName == "MaxConcurrentDownloads"
             && value is int downloads
-            && (downloads < 1 || downloads > 128))
+            && !new[] { 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32 }.Contains(downloads))
             throw new InvalidDataException("Unsupported concurrent download count.");
 
         if (propertyName == "MaxDownloadSegments"
             && value is int segments
-            && (segments < 1 || segments > 64))
+            && !new[] { 1, 2, 4, 6, 8, 12, 16 }.Contains(segments))
             throw new InvalidDataException("Unsupported download segment count.");
 
         if (propertyName == "DownloadBufferKb"
             && value is int buffer
-            && (buffer < 1 || buffer > 65536))
+            && !new[] { 64, 128, 256, 512, 1024, 2048, 4096, 8192 }.Contains(buffer))
             throw new InvalidDataException("Unsupported download buffer size.");
+
+        if (propertyName == "RobloxMemoryLimitMb"
+            && value is int memoryLimit
+            && (memoryLimit < RobloxMemoryLimit.MinimumMb
+                || memoryLimit > 1_048_576
+                || memoryLimit % RobloxMemoryLimit.StepMb != 0))
+            throw new InvalidDataException("Unsupported Roblox memory limit.");
+
+        if (propertyName == "UiZoomPercent"
+            && value is int zoom
+            && !new[] { 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 }.Contains(zoom))
+            throw new InvalidDataException("Unsupported UI zoom level.");
+
+        if (propertyName == "UiCornerScale"
+            && value is double cornerScale
+            && (!double.IsFinite(cornerScale) || cornerScale < Voidstrap.UI.CornerStyle.MinScale || cornerScale > Voidstrap.UI.CornerStyle.MaxScale))
+            throw new InvalidDataException("Unsupported UI corner scale.");
+
+        if (propertyName == "CustomFontScale" && value is double fontScale && !double.IsFinite(fontScale))
+            throw new InvalidDataException("Custom font scale must be finite.");
+    }
+
+    private static bool IsValidCpuSelection(string selection)
+    {
+        if (selection.Equals("Automatic", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string[] parts = selection.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != 2
+            || !int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int count)
+            || count < 1
+            || count > 8192)
+            return false;
+
+        string expectedUnit = count == 1 ? "Core" : "Cores";
+        return parts[1].Equals(expectedUnit, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolveExistingProfileName(string name)
+    {
+        string candidate = name.Trim();
+        _ = SettingsProfiles.GetPath(DirectoryPath, candidate);
+        return List().FirstOrDefault(existing => string.Equals(existing, candidate, StringComparison.OrdinalIgnoreCase))
+            ?? candidate;
     }
 
     private static string[] NormalizeCategories(IEnumerable<string> categories)
