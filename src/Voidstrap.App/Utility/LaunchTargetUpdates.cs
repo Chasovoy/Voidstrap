@@ -119,7 +119,11 @@ internal static class LaunchTargetUpdates
                 return false;
             bool vng = data is RobloxPlayerData { UseVng: true };
             ClientVersion info = await Deployment
-                .GetInfo(vng ? "production" : App.Settings.Prop.Channel, binaryType: studio ? "WindowsStudio64" : "WindowsPlayer")
+                .GetInfo(
+                    vng ? "production" : App.Settings.Prop.Channel,
+                    binaryType: studio ? "WindowsStudio64" : "WindowsPlayer",
+                    cancellationToken: token
+                )
                 .ConfigureAwait(false);
             return !string.IsNullOrEmpty(info?.VersionGuid) && !string.Equals(info.VersionGuid, installed, StringComparison.OrdinalIgnoreCase);
         }
