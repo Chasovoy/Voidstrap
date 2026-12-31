@@ -807,16 +807,14 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
         if (previous.ClearFont != next.ClearFont)
             TryApply("Clear font", App.ApplyClearFontToOpenWindows);
 
-        // Refresh active settings pages so bindings and cached view-model fields match the new snapshot.
-        TryApply("Settings page bindings", () =>
+        // Refresh Appearance pages so their bindings and cached view-model fields match the new snapshot.
+        foreach (Voidstrap.UI.Elements.Settings.MainWindow window in Application.Current.Windows
+            .OfType<Voidstrap.UI.Elements.Settings.MainWindow>()
+            .Where(window => window.CurrentPageName == nameof(Voidstrap.UI.Elements.Settings.Pages.AppearancePage))
+            .ToArray())
         {
-            foreach (Voidstrap.UI.Elements.Settings.MainWindow window in Application.Current.Windows
-                .OfType<Voidstrap.UI.Elements.Settings.MainWindow>()
-                .ToArray())
-            {
-                window.RefreshCurrentPage();
-            }
-        });
+            TryApply("Appearance page bindings", window.RefreshCurrentPage);
+        }
     }
 
     public Visibility CustomThemeEditorVisibility => App.Settings.Prop.Theme2 == Theme.Custom ? Visibility.Visible : Visibility.Collapsed;
