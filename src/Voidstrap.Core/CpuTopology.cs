@@ -52,8 +52,12 @@ public static class CpuTopology
 				return [];
 			if (last < first || last - first > 8192)
 				return [];
-			for (int cpu = first; cpu <= last; cpu++)
+			for (int cpu = first; ; cpu++)
+			{
 				cpus.Add(cpu);
+				if (cpu == last)
+					break;
+			}
 		}
 		return [.. cpus];
 	}
@@ -72,9 +76,15 @@ public static class CpuTopology
 	{
 		int[] online = Online.Value;
 		int[] allowed = ReadProcessAllowed();
-		IEnumerable<int> available = allowed.Length > 0 ? allowed.Intersect(online) : online;
+		if (allowed.Length == 0)
+			return [];
+
 		int pointerBits = IntPtr.Size * 8;
-		return available.Where(cpu => cpu >= 0 && cpu < pointerBits).Distinct().Order().ToArray();
+		return allowed.Intersect(online)
+			.Where(cpu => cpu >= 0 && cpu < pointerBits)
+			.Distinct()
+			.Order()
+			.ToArray();
 	}
 
 	private static int[] ReadProcessAllowed()
