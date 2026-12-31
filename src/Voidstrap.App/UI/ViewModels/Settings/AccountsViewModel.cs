@@ -549,7 +549,7 @@ namespace Voidstrap.UI.ViewModels.Settings
             string? cookie;
             try
             {
-                byte[] file = await File.ReadAllBytesAsync(picker.FileName);
+                byte[] file = await AccountVault.ReadFileAsync(picker.FileName);
                 cookie = await Task.Run(() => AccountVault.TryOpen(file, password));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
