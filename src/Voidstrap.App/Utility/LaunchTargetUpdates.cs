@@ -89,7 +89,26 @@ internal static class LaunchTargetUpdates
             if (process == null)
                 return false;
             using CancellationTokenSource timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception stopException)
+                {
+                    App.Logger.WriteLine(LOG_IDENT, "The timed-out Flatpak updater could not be stopped: " + stopException.Message);
+                }
+                throw;
+            }
             App.Logger.WriteLine(LOG_IDENT, "Updated " + id + ", exit code " + process.ExitCode);
             if (process.ExitCode == 0)
                 Clear(mode);
