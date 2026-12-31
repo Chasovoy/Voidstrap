@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Voidstrap.Advisor;
 using Voidstrap.UI.Elements.Controls;
+using Voidstrap.UI.Elements.Dialogs;
 using Voidstrap.UI.Elements.Settings;
 
 namespace Voidstrap.UI.Elements.Settings.Pages;
@@ -355,12 +356,29 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
     private UIElement BuildCustomization()
     {
         StackPanel content = new();
-        content.Children.Add(Section(_russian ? "Мои профили настроек" : "My settings profiles"));
+        content.Children.Add(Section(_russian ? "Выборочные профили" : "Selective profiles"));
         content.Children.Add(new TextBlock
         {
             Text = _russian
-                ? "Профиль сохраняет снимок настроек Voidstrap и текущих FastFlags. При применении он заменяет ими текущие настройки и FastFlags, после чего перезапускает приложение. Сохраняйте профиль перед экспериментами и проверяйте его содержимое."
-                : "A profile stores a snapshot of Voidstrap settings and the current FastFlags. Applying it replaces the current settings and FastFlags, then restarts the app. Save a profile before experimenting and review what it contains.",
+                ? "Сохраняйте только нужные категории настроек. При применении остальные параметры и FastFlags не затрагиваются; перед сохранением изменений показывается точный список."
+                : "Save only the settings categories you need. Applying a profile leaves all other settings and FastFlags untouched and shows the exact changes before applying.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.85,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        Button selectiveProfiles = MakeButton(
+            _russian ? "Управление выборочными профилями" : "Manage selective profiles",
+            (_, _) => OpenSelectiveProfiles()
+        );
+        selectiveProfiles.Margin = new Thickness(0, 0, 0, 10);
+        content.Children.Add(selectiveProfiles);
+
+        content.Children.Add(Section(_russian ? "Полные профили настроек" : "Full settings profiles"));
+        content.Children.Add(new TextBlock
+        {
+            Text = _russian
+                ? "Полный профиль сохраняет все настройки Voidstrap и текущие FastFlags. При применении он заменяет ими текущие значения и перезапускает приложение."
+                : "A full profile stores all Voidstrap settings and current FastFlags. Applying it replaces the current values and restarts the app.",
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.85,
             Margin = new Thickness(0, 0, 0, 8),
@@ -579,6 +597,15 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         button.Margin = new Thickness(0, 0, 8, 8);
         button.MinWidth = 150;
         parent.Children.Add(button);
+    }
+
+    private void OpenSelectiveProfiles()
+    {
+        SelectiveProfilesWindow window = new();
+        if (Window.GetWindow(this) is Window owner)
+            window.Owner = owner;
+        window.Applied += (_, _) => Refresh(2);
+        window.ShowDialog();
     }
 
     private void OpenTool(Type pageType)
