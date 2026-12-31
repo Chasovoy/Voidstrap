@@ -292,6 +292,44 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         if (Voidstrap.Utility.Platform.IsWindows)
         {
             AddFpsUnlockerChoice(content);
+
+            content.Children.Add(Section(_russian ? "Оптимизация Windows" : "Windows system optimizations"));
+            content.Children.Add(new TextBlock
+            {
+                Text = _russian
+                    ? "Эти переключатели меняют параметры Windows только для текущего пользователя. Они могут уменьшить фоновую нагрузку в отдельных конфигурациях, но не гарантируют прирост FPS. При выключении Voidstrap возвращает сохранённые исходные значения."
+                    : "These switches change Windows settings for the current user only. They may reduce background overhead in some configurations, but do not guarantee higher FPS. Turning a switch off restores the saved original value.",
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.8,
+                Margin = new Thickness(0, 0, 0, 8),
+            });
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "Игровой режим Windows" : "Windows Game Mode",
+                _russian
+                    ? "Принудительно включает штатный Game Mode. Windows может оптимизировать распределение ресурсов и фоновые задачи во время игры; результат зависит от системы и версии Windows. Прирост FPS не гарантируется."
+                    : "Forces the built-in Game Mode on. Windows may optimize resource scheduling and background activity while gaming; results depend on the system and Windows version. No FPS gain is guaranteed.",
+                () => WindowsGamingOptimizations.IsGameModeOverrideActive,
+                WindowsGamingOptimizations.SetGameModeOverride
+            );
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "Отключить фоновую запись Game DVR" : "Disable Game DVR background recording",
+                _russian
+                    ? "Отключает только сохранение последних секунд игры, а не всю Game Bar и не ручную запись. Может снизить фоновую нагрузку на видеокодер и диск, если запись была активна; функция сохранения прошлого момента станет недоступна."
+                    : "Disables only recording of the previous moments, not the entire Game Bar or manual recording. It may reduce background video-encoder and disk activity when capture was active; saving the previous moments will no longer be available.",
+                () => WindowsGamingOptimizations.IsGameDvrOverrideActive,
+                WindowsGamingOptimizations.SetBackgroundRecordingDisabled
+            );
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "План питания «Высокая производительность»" : "High performance power plan",
+                _russian
+                    ? "Переключает Windows на встроенный план высокой производительности, если он доступен. Может уменьшить энергосберегающие ограничения, но повышает расход энергии, нагрев и шум вентиляторов; FPS не гарантирован. Исходный план сохраняется и восстанавливается при выключении."
+                    : "Switches Windows to its built-in High performance plan when available. It may relax power-saving limits, but increases power use, heat and fan noise; FPS is not guaranteed. The original plan is saved and restored when disabled.",
+                () => WindowsGamingOptimizations.IsHighPerformancePowerPlanActive,
+                WindowsGamingOptimizations.SetHighPerformancePowerPlan
+            );
         }
 
         content.Children.Add(Section(_russian ? "Загрузки" : "Downloads"));
@@ -462,6 +500,66 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         value
             ? (_russian ? "Включено" : "On")
             : (_russian ? "Выключено" : "Off");
+
+    private void AddWindowsSystemToggle(
+        Panel parent,
+        string header,
+        string description,
+        Func<bool> read,
+        Action<bool> write
+    )
+    {
+        bool initialValue = read();
+        CheckBox check = new()
+        {
+            Content = ToggleStateLabel(initialValue),
+            IsChecked = initialValue,
+            MinWidth = 120,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+
+        void Change(bool value)
+        {
+            if (_updatingControls)
+                return;
+            try
+            {
+                write(value);
+                Refresh();
+            }
+            catch (Exception exception)
+            {
+                _status.Text = (_russian ? "Не удалось изменить настройку Windows: " : "Could not change the Windows setting: ")
+                    + exception.Message;
+                _updatingControls = true;
+                try
+                {
+                    bool currentValue = read();
+                    check.IsChecked = currentValue;
+                    check.Content = ToggleStateLabel(currentValue);
+                }
+                catch
+                {
+                    check.IsChecked = false;
+                    check.Content = ToggleStateLabel(false);
+                }
+                finally
+                {
+                    _updatingControls = false;
+                }
+            }
+        }
+
+        check.Checked += (_, _) => Change(true);
+        check.Unchecked += (_, _) => Change(false);
+        parent.Children.Add(new OptionControl
+        {
+            Header = header,
+            Description = description,
+            InnerContent = check,
+        });
+    }
 
     private void AddFpsUnlockerChoice(Panel parent)
     {
