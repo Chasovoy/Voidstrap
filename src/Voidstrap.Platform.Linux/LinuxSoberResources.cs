@@ -453,41 +453,45 @@ public static partial class LinuxSoberResources
 	}
 
 	/// <summary>Applies an independently captured mask to each specified thread.</summary>
-	public static int ApplyThreadAffinities(IReadOnlyDictionary<int, byte[]> threadMasks)
+	/// <summary>Applies an independently captured mask to each specified thread and returns the TIDs changed successfully.</summary>
+	public static HashSet<int> ApplyThreadAffinities(IReadOnlyDictionary<int, byte[]> threadMasks)
 	{
+		HashSet<int> applied = [];
 		if (threadMasks.Count == 0)
-			return 0;
+			return applied;
 
 		if (LinuxFlatpakHost.IsSandboxed)
 		{
 			string command =
-				"n=0; "
-				+ "for spec in \"$@\"; do "
+				"for spec in \"$@\"; do "
 				+ "mask=${spec%%:*}; "
 				+ "tid=${spec#*:}; "
-				+ "if taskset -p \"$mask\" \"$tid\" >/dev/null 2>&1; then n=$((n + 1)); fi; "
-				+ "done; "
-				+ "echo \"$n\"";
+				+ "if taskset -p \"$mask\" \"$tid\" >/dev/null 2>&1; then echo \"$tid\"; fi; "
+				+ "done";
 			List<string> arguments = ["sh", "-c", command, "sh"];
 			foreach (KeyValuePair<int, byte[]> pair in threadMasks)
 			{
 				if (pair.Key > 0 && pair.Value.Length > 0)
 					arguments.Add(FormatMask(pair.Value) + ":" + pair.Key.ToString(CultureInfo.InvariantCulture));
 			}
-			return RunHost(arguments, out string output)
-				&& int.TryParse(output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int applied)
-				? applied
-				: 0;
+			if (RunHost(arguments, out string output))
+			{
+				foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{
+					if (int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out int threadId))
+						applied.Add(threadId);
+				}
+			}
+			return applied;
 		}
 
-		int count = 0;
 		foreach (KeyValuePair<int, byte[]> pair in threadMasks)
 		{
 			if (pair.Key > 0 && pair.Value.Length > 0
 				&& sched_setaffinity(pair.Key, (nuint)pair.Value.Length, pair.Value) == 0)
-				count++;
+				applied.Add(pair.Key);
 		}
-		return count;
+		return applied;
 	}
 
 	public static int ApplyAffinity(IReadOnlyList<int> processIds, byte[] mask)
