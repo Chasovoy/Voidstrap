@@ -220,6 +220,37 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             _lastMemoryLimitMb = memoryLimit;
         }
+        int? cpuLimit = GetCpuLimit(settings.SelectedCpuPriority);
+        if (_lastCpuLimit != cpuLimit)
+        {
+            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
+            {
+                try
+                {
+                    // Process caches affinity values; refresh before preserving the user's original mask.
+                    process.Refresh();
+                    IntPtr originalAffinity = process.ProcessorAffinity;
+                    if (originalAffinity != IntPtr.Zero)
+                        _originalAffinity = originalAffinity;
+                }
+                catch (Exception ex)
+                {
+                    App.Logger.WriteLine("RobloxProcessOptimizer", "Original CPU affinity could not be captured: " + ex.Message);
+                }
+            }
+
+            // Never change affinity if the original mask cannot be preserved for a later restore.
+            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because the original affinity could not be captured safely");
+                _lastCpuLimit = cpuLimit;
+            }
+            else
+            {
+                TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
+                _lastCpuLimit = cpuLimit;
+            }
+        }
         if (settings.TasxOptimization)
         {
             return;
@@ -268,37 +299,6 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             catch (Exception ex)
             {
                 App.Logger.WriteLine("RobloxProcessOptimizer", "Priority boost could not be restored: " + ex.Message);
-            }
-        }
-        int? cpuLimit = GetCpuLimit(settings.SelectedCpuPriority);
-        if (_lastCpuLimit != cpuLimit)
-        {
-            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
-            {
-                try
-                {
-                    // Process caches affinity values; refresh before preserving the user's original mask.
-                    process.Refresh();
-                    IntPtr originalAffinity = process.ProcessorAffinity;
-                    if (originalAffinity != IntPtr.Zero)
-                        _originalAffinity = originalAffinity;
-                }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "Original CPU affinity could not be captured: " + ex.Message);
-                }
-            }
-
-            // Never change affinity if the original mask cannot be preserved for a later restore.
-            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
-            {
-                App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because the original affinity could not be captured safely");
-                _lastCpuLimit = cpuLimit;
-            }
-            else
-            {
-                TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
-                _lastCpuLimit = cpuLimit;
             }
         }
         bool lowerMemoryPriority = settings.ReduceMemoryOutOfFocus && !focused;
