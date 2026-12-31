@@ -650,6 +650,13 @@ internal sealed partial class Installer
         App.Logger.WriteLine(LOG_IDENT, $"Uninstalling, keep data: {options.KeepData}, keep versions: {options.KeepVersions}, keep logs: {options.KeepLogs}");
         if (Voidstrap.Utility.Platform.IsWindows && !CloseManagedRobloxProcesses())
             return false;
+
+        if (Voidstrap.Utility.Platform.IsWindows && !keepData)
+        {
+            // Restore machine-level and per-user gaming overrides before the uninstall removes Config.
+            await Voidstrap.Utility.WindowsGamingOptimizations.RestoreAllAsync().ConfigureAwait(true);
+        }
+
         List<Process> list = [];
         try
         {

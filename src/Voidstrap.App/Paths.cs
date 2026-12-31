@@ -557,6 +557,27 @@ internal static class Paths
 
     public static void ResetUserData()
     {
+        if (Voidstrap.Utility.Platform.IsWindows)
+        {
+            // Keep the synchronous reset safe for existing callers.
+            Voidstrap.Utility.WindowsGamingOptimizations.RestoreAll();
+        }
+
+        ResetUserDataCore();
+    }
+
+    public static async Task ResetUserDataAsync()
+    {
+        if (Voidstrap.Utility.Platform.IsWindows)
+        {
+            await Voidstrap.Utility.WindowsGamingOptimizations.RestoreAllAsync();
+        }
+
+        ResetUserDataCore();
+    }
+
+    private static void ResetUserDataCore()
+    {
         if (Voidstrap.Utility.Platform.UsesLinuxHost)
         {
             ResetLinuxUserData();

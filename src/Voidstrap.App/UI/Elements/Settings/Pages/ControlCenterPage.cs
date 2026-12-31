@@ -1,10 +1,12 @@
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Voidstrap.Advisor;
 using Voidstrap.UI.Elements.Controls;
 using Voidstrap.UI.Elements.Settings;
+using Voidstrap.Utility;
 
 namespace Voidstrap.UI.Elements.Settings.Pages;
 
@@ -292,6 +294,86 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         if (Voidstrap.Utility.Platform.IsWindows)
         {
             AddFpsUnlockerChoice(content);
+
+            content.Children.Add(Section(_russian ? "Оптимизация Windows" : "Windows system optimizations"));
+            content.Children.Add(new TextBlock
+            {
+                Text = _russian
+                    ? "Большинство параметров действуют только для текущего пользователя; HAGS меняет системную настройку Windows и требует подтверждения администратора. Некоторые изменения применяются после перезапуска Windows или Roblox. Они могут уменьшить фоновую нагрузку в отдельных конфигурациях, но не гарантируют прирост FPS. При выключении Voidstrap возвращает сохранённые исходные значения."
+                    : "Most settings apply only to the current user; HAGS changes a system-wide Windows setting and requires administrator approval. Some changes take effect after restarting Windows or Roblox. They may reduce background overhead in some configurations, but do not guarantee higher FPS. Turning a switch off restores the saved original value.",
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.8,
+                Margin = new Thickness(0, 0, 0, 8),
+            });
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "Принудительно включить игровой режим Windows" : "Force Windows Game Mode on",
+                _russian
+                    ? "Принудительно включает штатный Game Mode. Windows может оптимизировать распределение ресурсов и фоновые задачи во время игры; результат зависит от системы и версии Windows. Прирост FPS не гарантируется."
+                    : "Forces the built-in Game Mode on. Windows may optimize resource scheduling and background activity while gaming; results depend on the system and Windows version. No FPS gain is guaranteed.",
+                () => WindowsGamingOptimizations.IsGameModeOverrideActive,
+                WindowsGamingOptimizations.SetGameModeOverride
+            );
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "Отключить фоновую запись Game DVR" : "Disable Game DVR background recording",
+                _russian
+                    ? "Отключает только сохранение последних секунд игры, а не всю Game Bar и не ручную запись. Может снизить фоновую нагрузку на видеокодер и диск, если запись была активна; функция сохранения прошлого момента станет недоступна."
+                    : "Disables only recording of the previous moments, not the entire Game Bar or manual recording. It may reduce background video-encoder and disk activity when capture was active; saving the previous moments will no longer be available.",
+                () => WindowsGamingOptimizations.IsGameDvrOverrideActive,
+                WindowsGamingOptimizations.SetBackgroundRecordingDisabled
+            );
+            AddWindowsSystemChoice(
+                content,
+                _russian ? "Аппаратное планирование GPU (HAGS)" : "Hardware-accelerated GPU scheduling (HAGS)",
+                _russian
+                    ? "Системная настройка для совместимых видеокарт и драйверов: часть планирования GPU переносится на выделенный механизм видеокарты. Результат зависит от GPU/драйвера и может ухудшить производительность. Нужны права администратора и перезагрузка Windows. Текущее значение не подтверждает поддержку HAGS. Настраивайте его только из одной учётной записи Windows: исходное значение хранится в профиле Voidstrap, поэтому параллельное управление из разных аккаунтов может конфликтовать."
+                    : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. Results depend on the GPU and driver and performance can regress. Administrator approval and a Windows restart are required. The configured value does not prove HAGS support. Manage it from one Windows account only: the original value is stored in that account's Voidstrap profile, so simultaneous changes from multiple accounts can conflict.",
+                () => WindowsGamingOptimizations.HagsSelection,
+                [
+                    new TextChoice("Default", _russian ? "Исходное значение Windows (без переопределения)" : "Original Windows setting (no override)"),
+                    new TextChoice("Enabled", _russian ? "Включено" : "Enabled"),
+                    new TextChoice("Disabled", _russian ? "Выключено" : "Disabled"),
+                ],
+                WindowsGamingOptimizations.SetHagsModeAsync
+            );
+
+            AddWindowsSystemToggle(
+                content,
+                _russian ? "Принудительно использовать план питания «Высокая производительность»" : "Force High performance power plan",
+                _russian
+                    ? "Переключает Windows на встроенный план высокой производительности, если он доступен. Может уменьшить энергосберегающие ограничения, но повышает расход энергии, нагрев и шум вентиляторов; FPS не гарантирован. Исходный план сохраняется и восстанавливается при выключении."
+                    : "Switches Windows to its built-in High performance plan when available. It may relax power-saving limits, but increases power use, heat and fan noise; FPS is not guaranteed. The original plan is saved and restored when disabled.",
+                () => WindowsGamingOptimizations.IsHighPerformancePowerPlanActive,
+                WindowsGamingOptimizations.SetHighPerformancePowerPlan
+            );
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                AddWindowsSystemChoice(
+                    content,
+                    _russian ? "Оптимизация оконных игр" : "Optimizations for windowed games",
+                    _russian
+                        ? "Для совместимых игр DirectX 10/11 в оконном или безрамочном режиме переключает путь вывода кадров между современным Flip Model и прежним blt-путём. Flip Model может уменьшить задержку кадра, но эффект зависит от игры и драйвера. Выберите исходное значение Windows, включение или отключение. Auto HDR может автоматически включать эту функцию. После изменения перезапустите Roblox."
+                        : "For compatible DirectX 10/11 games in windowed or borderless mode, selects the newer Flip Model or the legacy blt presentation path. Flip Model may reduce frame latency, but results depend on the game and driver. Choose the original Windows value, force on, or force off. Auto HDR may automatically enable this feature. Restart Roblox after changing it.",
+                    () => WindowsGamingOptimizations.WindowedGameOptimizationSelection,
+                    [
+                        new TextChoice("Default", _russian ? "Исходное значение Windows (без переопределения)" : "Original Windows setting (no override)"),
+                        new TextChoice("Enabled", _russian ? "Включено" : "Enabled"),
+                        new TextChoice("Disabled", _russian ? "Выключено" : "Disabled"),
+                    ],
+                    value =>
+                    {
+                        WindowsGamingOptimizations.SetWindowedGameOptimizations(value switch
+                        {
+                            "Enabled" => 1,
+                            "Disabled" => 2,
+                            _ => 0
+                        });
+                        return Task.CompletedTask;
+                    }
+                );
+            }
         }
 
         content.Children.Add(Section(_russian ? "Загрузки" : "Downloads"));
@@ -462,6 +544,153 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
         value
             ? (_russian ? "Включено" : "On")
             : (_russian ? "Выключено" : "Off");
+
+    private void AddWindowsSystemChoice(
+        Panel parent,
+        string header,
+        string description,
+        Func<string> read,
+        IEnumerable<TextChoice> values,
+        Func<string, Task> write
+    )
+    {
+        List<TextChoice> options = values.ToList();
+        string current = read();
+        TextChoice selected = options.First(choice => choice.Value.Equals(current, StringComparison.OrdinalIgnoreCase));
+        ComboBox combo = new()
+        {
+            ItemsSource = options,
+            DisplayMemberPath = nameof(TextChoice.Label),
+            SelectedItem = selected,
+            MinWidth = 210,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        async Task ChangeAsync()
+        {
+            if (_updatingControls || combo.SelectedItem is not TextChoice choice
+                || choice.Value.Equals(read(), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            combo.IsEnabled = false;
+            try
+            {
+                await write(choice.Value);
+                Refresh();
+            }
+            catch (Exception exception)
+            {
+                _status.Text = (_russian ? "Не удалось изменить настройку Windows: " : "Could not change the Windows setting: ")
+                    + exception.Message;
+                _updatingControls = true;
+                try
+                {
+                    string currentValue = read();
+                    combo.SelectedItem = options.First(option => option.Value.Equals(currentValue, StringComparison.OrdinalIgnoreCase));
+                }
+                catch
+                {
+                    combo.SelectedIndex = 0;
+                }
+                finally
+                {
+                    _updatingControls = false;
+                    combo.IsEnabled = true;
+                }
+            }
+        }
+
+        combo.SelectionChanged += async (_, _) => await ChangeAsync();
+        parent.Children.Add(new OptionControl
+        {
+            Header = header,
+            Description = description,
+            InnerContent = combo,
+        });
+    }
+
+    private void AddWindowsSystemToggle(
+        Panel parent,
+        string header,
+        string description,
+        Func<bool> read,
+        Action<bool> write
+    ) =>
+        AddWindowsSystemToggle(
+            parent,
+            header,
+            description,
+            read,
+            value =>
+            {
+                write(value);
+                return Task.CompletedTask;
+            }
+        );
+
+    private void AddWindowsSystemToggle(
+        Panel parent,
+        string header,
+        string description,
+        Func<bool> read,
+        Func<bool, Task> write
+    )
+    {
+        bool initialValue = read();
+        CheckBox check = new()
+        {
+            Content = ToggleStateLabel(initialValue),
+            IsChecked = initialValue,
+            MinWidth = 120,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+
+        async Task ChangeAsync(bool value)
+        {
+            if (_updatingControls)
+                return;
+            check.IsEnabled = false;
+            try
+            {
+                await write(value);
+                Refresh();
+            }
+            catch (Exception exception)
+            {
+                _status.Text = (_russian ? "Не удалось изменить настройку Windows: " : "Could not change the Windows setting: ")
+                    + exception.Message;
+                _updatingControls = true;
+                try
+                {
+                    bool currentValue = read();
+                    check.IsChecked = currentValue;
+                    check.Content = ToggleStateLabel(currentValue);
+                }
+                catch
+                {
+                    check.IsChecked = false;
+                    check.Content = ToggleStateLabel(false);
+                }
+                finally
+                {
+                    _updatingControls = false;
+                    check.IsEnabled = true;
+                }
+                return;
+            }
+            check.IsEnabled = true;
+        }
+
+        check.Checked += async (_, _) => await ChangeAsync(true);
+        check.Unchecked += async (_, _) => await ChangeAsync(false);
+        parent.Children.Add(new OptionControl
+        {
+            Header = header,
+            Description = description,
+            InnerContent = check,
+        });
+    }
 
     private void AddFpsUnlockerChoice(Panel parent)
     {

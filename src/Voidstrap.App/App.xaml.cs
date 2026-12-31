@@ -1063,7 +1063,7 @@ public partial class App : Application
         ConfigureBuildIdentity();
         if (LaunchSettings.FactoryResetFlag.Active)
         {
-            RunFactoryReset(LaunchSettings.FactoryResetFlag.Data);
+            await RunFactoryResetAsync(LaunchSettings.FactoryResetFlag.Data);
             return;
         }
         bool headlessLaunch =
@@ -1488,7 +1488,7 @@ public partial class App : Application
         LaunchHandler.LaunchInstaller();
     }
 
-    private static void RunFactoryReset(string? previousProcessId)
+    private static async System.Threading.Tasks.Task RunFactoryResetAsync(string? previousProcessId)
     {
         try
         {
@@ -1556,7 +1556,7 @@ public partial class App : Application
             {
                 ResetGeneratedShortcuts();
             }
-            Paths.ResetUserData();
+            await Paths.ResetUserDataAsync();
         }
         catch (Exception ex)
         {
