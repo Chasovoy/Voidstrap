@@ -718,14 +718,30 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
 
         foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray())
         {
-            if (window is Voidstrap.UI.Elements.Settings.MainWindow mainWindow)
-                Voidstrap.UI.WindowBackdrop.ApplyMainWindow(mainWindow);
-            else
-                Voidstrap.UI.WindowBackdrop.Apply(window);
+            try
+            {
+                if (window is Voidstrap.UI.Elements.Settings.MainWindow mainWindow)
+                    Voidstrap.UI.WindowBackdrop.ApplyMainWindow(mainWindow);
+                else
+                    Voidstrap.UI.WindowBackdrop.Apply(window);
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyBackdropToMainWindow", "Could not update " + window.Title + ": " + ex.Message);
+            }
         }
 
         foreach (Voidstrap.UI.Elements.ContextMenu.MenuContainer menu in Application.Current.Windows.OfType<Voidstrap.UI.Elements.ContextMenu.MenuContainer>())
-            menu.ApplyBackdrop();
+        {
+            try
+            {
+                menu.ApplyBackdrop();
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyBackdropToMainWindow", "Could not update a menu backdrop: " + ex.Message);
+            }
+        }
     }
 
     internal static void ApplyProfileChanges(
@@ -741,33 +757,51 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
             || previous.CustomAccentGradient != next.CustomAccentGradient;
         bool backdropChanged = previous.WindowBackdrop != next.WindowBackdrop;
 
+        void TryApply(string setting, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.WriteLine("AppearanceViewModel::ApplyProfileChanges", setting + " could not be refreshed: " + ex.Message);
+            }
+        }
+
         if (themeChanged)
         {
-            ThemeTransition.RememberSystemTheme();
-            foreach (WpfUiWindow window in Application.Current.Windows.OfType<WpfUiWindow>().ToArray())
-                ThemeTransition.Animate(window, window.ApplyTheme);
+            TryApply("Theme", () =>
+            {
+                ThemeTransition.RememberSystemTheme();
+                foreach (WpfUiWindow window in Application.Current.Windows.OfType<WpfUiWindow>().ToArray())
+                    ThemeTransition.Animate(window, window.ApplyTheme);
+            });
         }
 
         if (accentChanged)
         {
-            Voidstrap.Utility.SystemAccent.Refresh();
-            Voidstrap.UI.WindowBackdrop.InvalidateSurfaceCache();
+            TryApply("Accent", () =>
+            {
+                Voidstrap.UI.SystemAccent.Refresh();
+                Voidstrap.UI.WindowBackdrop.InvalidateSurfaceCache();
+            });
         }
 
         if (themeChanged || accentChanged || backdropChanged)
-            ApplyBackdropToMainWindow();
+            TryApply("Backdrop", ApplyBackdropToMainWindow);
 
         if (previous.UiZoomPercent != next.UiZoomPercent)
-            Voidstrap.UI.Elements.Settings.MainWindow.ApplyUiZoomToOpenWindows();
+            TryApply("UI zoom", Voidstrap.UI.Elements.Settings.MainWindow.ApplyUiZoomToOpenWindows);
 
         if (previous.WindowCornerStyle != next.WindowCornerStyle)
-            CornerStyle.ApplyWindowCorners();
+            TryApply("Window corners", CornerStyle.ApplyWindowCorners);
 
         if (previous.UiCornerScale != next.UiCornerScale)
-            CornerStyle.ApplyControlScale();
+            TryApply("Control corner scale", CornerStyle.ApplyControlScale);
 
         if (previous.ClearFont != next.ClearFont)
-            App.ApplyClearFontToOpenWindows();
+            TryApply("Clear font", App.ApplyClearFontToOpenWindows);
     }
 
     public Visibility CustomThemeEditorVisibility => App.Settings.Prop.Theme2 == Theme.Custom ? Visibility.Visible : Visibility.Collapsed;
