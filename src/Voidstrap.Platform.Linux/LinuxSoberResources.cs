@@ -322,6 +322,45 @@ public static partial class LinuxSoberResources
 		return true;
 	}
 
+	public static IReadOnlyList<int> GetThreadIds(int processId)
+	{
+		if (processId <= 0)
+			return [];
+
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			string command =
+				"for entry in /proc/$1/task/*; do "
+				+ "[ -d \"$entry\" ] || continue; "
+				+ "printf '%s\\n' \"${entry##*/}\"; "
+				+ "done";
+			if (!RunHost(["sh", "-c", command, "sh", processId.ToString(CultureInfo.InvariantCulture)], out string output))
+				return [];
+
+			return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				.Select(raw => int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int tid) ? tid : 0)
+				.Where(tid => tid > 0)
+				.Distinct()
+				.Order()
+				.ToArray();
+		}
+
+		string taskRoot = "/proc/" + processId.ToString(CultureInfo.InvariantCulture) + "/task";
+		try
+		{
+			return Directory.EnumerateDirectories(taskRoot)
+				.Select(path => int.TryParse(Path.GetFileName(path), NumberStyles.None, CultureInfo.InvariantCulture, out int tid) ? tid : 0)
+				.Where(tid => tid > 0)
+				.Distinct()
+				.Order()
+				.ToArray();
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return [];
+		}
+	}
+
 	public static bool TryGetIoPriority(int processId, out int encoded)
 	{
 		encoded = 0;
