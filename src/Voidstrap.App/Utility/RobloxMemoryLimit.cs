@@ -183,7 +183,7 @@ internal static partial class RobloxMemoryLimit
             }
             App.Logger.WriteLine(
                 "RobloxMemoryLimit",
-                "Roblox can now use at most " + Format(Clamp(mb)) + " of RAM, anything above that is paged out instead of crashing the game"
+                "Roblox working-set maximum set to " + Format(Clamp(mb)) + ". This limits resident memory, not total committed memory; lower values can increase page faults and cause stutter"
             );
             return true;
         }
