@@ -24,6 +24,8 @@ internal static class SelectiveSettingsProfiles
 
     internal sealed record SettingChange(string Name, string Current, string Next);
 
+    internal sealed record PreviewResult(IReadOnlyList<SettingChange> Changes, string SettingsSnapshot);
+
     private static readonly IReadOnlyDictionary<string, string[]> CategoryProperties =
         new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
@@ -159,8 +161,13 @@ internal static class SelectiveSettingsProfiles
 
     public static void Delete(string name) => SettingsProfiles.Delete(DirectoryPath, name);
 
-    public static IReadOnlyList<SettingChange> Preview(Profile profile, AppSettings current)
+    public static PreviewResult Preview(Profile profile)
     {
+        App.Settings.FlushDeferred();
+        App.Settings.RefreshFromDisk();
+
+        AppSettings current = App.Settings.Prop;
+        string settingsSnapshot = JsonSerializer.Serialize(current, JsonOptions.Compact);
         Profile validated = Validate(profile);
         List<SettingChange> changes = [];
         foreach (string propertyName in GetPropertyNames(validated.Categories))
@@ -181,16 +188,19 @@ internal static class SelectiveSettingsProfiles
             }
         }
 
-        return changes;
+        return new PreviewResult(changes, settingsSnapshot);
     }
 
-    public static void Apply(Profile profile)
+    public static void Apply(Profile profile, string expectedSettingsSnapshot)
     {
         Profile validated = Validate(profile);
         App.Settings.FlushDeferred();
         App.Settings.RefreshFromDisk();
 
         AppSettings previous = App.Settings.Prop;
+        string currentSnapshot = JsonSerializer.Serialize(previous, JsonOptions.Compact);
+        if (!string.Equals(currentSnapshot, expectedSettingsSnapshot, StringComparison.Ordinal))
+            throw new InvalidOperationException("Settings changed after the preview was created. Review the profile again before applying it.");
         AppSettings next = JsonSerializer.Deserialize<AppSettings>(
             JsonSerializer.Serialize(previous, JsonOptions.Compact),
             JsonOptions.Tolerant
