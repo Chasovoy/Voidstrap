@@ -1,5 +1,3 @@
-using System.IO.Compression;
-
 namespace Voidstrap.Utility;
 
 internal static class ManagedModImporter
@@ -19,15 +17,30 @@ internal static class ManagedModImporter
             {
                 staging = Path.Combine(Path.GetTempPath(), "Voidstrap", "ModImport", Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(staging);
-                ExtractSafely(source, staging);
+                SafeZipExtractor.ExtractToDirectory(source, staging);
                 folder = staging;
             }
             string root = FindModRoot(folder, 0) ?? folder;
-            if (!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any())
-                throw new InvalidDataException(Strings.Menu_Mods_Managed_ImportEmpty);
             ManagedModRecord record = ManagedModStore.Create(string.IsNullOrWhiteSpace(name) ? "Imported Mod" : name);
-            int copied = CopyTree(root, ManagedModStore.GetFolder(record.Id));
-            App.Logger.WriteLine(LOG_IDENT, $"Imported {copied} files into mod {record.Id}");
+            try
+            {
+                int copied = CopyTree(root, ManagedModStore.GetFolder(record.Id));
+                if (copied == 0)
+                    throw new InvalidDataException(Strings.Menu_Mods_Managed_ImportEmpty);
+                App.Logger.WriteLine(LOG_IDENT, $"Imported {copied} files into mod {record.Id}");
+            }
+            catch
+            {
+                try
+                {
+                    ManagedModStore.Delete(record.Id);
+                }
+                catch (Exception ex)
+                {
+                    App.Logger.WriteLine(LOG_IDENT, "The incomplete mod entry could not be removed: " + ex.Message);
+                }
+                throw;
+            }
         }
         finally
         {
@@ -60,29 +73,10 @@ internal static class ManagedModImporter
         return null;
     }
 
-    private static void ExtractSafely(string zipPath, string destination)
-    {
-        string root = Path.GetFullPath(destination) + Path.DirectorySeparatorChar;
-        using ZipArchive archive = ZipFile.OpenRead(zipPath);
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            string target = Path.GetFullPath(Path.Combine(destination, entry.FullName));
-            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The ZIP contains an unsafe path: " + entry.FullName);
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                Directory.CreateDirectory(target);
-                continue;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            entry.ExtractToFile(target, true);
-        }
-    }
-
     private static int CopyTree(string source, string destination)
     {
         int count = 0;
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        foreach (string file in ManagedModStore.EnumeratePackageFiles(source))
         {
             string target = Path.Combine(destination, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
