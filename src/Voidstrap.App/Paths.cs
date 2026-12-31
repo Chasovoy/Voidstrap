@@ -559,10 +559,25 @@ internal static class Paths
     {
         if (Voidstrap.Utility.Platform.IsWindows)
         {
-            // Restore OS-level overrides before deleting the file that remembers their original values.
+            // Keep the synchronous reset safe for existing callers.
             Voidstrap.Utility.WindowsGamingOptimizations.RestoreAll();
         }
 
+        ResetUserDataCore();
+    }
+
+    public static async Task ResetUserDataAsync()
+    {
+        if (Voidstrap.Utility.Platform.IsWindows)
+        {
+            await Voidstrap.Utility.WindowsGamingOptimizations.RestoreAllAsync();
+        }
+
+        ResetUserDataCore();
+    }
+
+    private static void ResetUserDataCore()
+    {
         if (Voidstrap.Utility.Platform.UsesLinuxHost)
         {
             ResetLinuxUserData();
