@@ -25,6 +25,8 @@ internal static partial class WindowsGamingOptimizations
 
     private sealed class State
     {
+        public State() { }
+
         public bool GameModeOverrideActive { get; set; }
         public bool GameModeOriginalValueExists { get; set; }
         public int GameModeOriginalValue { get; set; }
