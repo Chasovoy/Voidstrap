@@ -21,7 +21,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private const int DefaultWeight = 100;
 
-    private const string NoMemoryLimit = "infinity";
+    private static readonly string[] ManagedScopeProperties = ["CPUWeight", "IOWeight", "MemoryHigh"];
 
     private readonly CancellationTokenSource _cancellation = new CancellationTokenSource();
 
@@ -33,11 +33,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private LinuxSoberScope? _scope;
 
-    private int? _appliedWeight;
+    private readonly Dictionary<string, string> _originalScopeProperties = new(StringComparer.OrdinalIgnoreCase);
 
-    private int? _appliedIoWeight;
+    private readonly Dictionary<string, string> _appliedScopeProperties = new(StringComparer.OrdinalIgnoreCase);
 
-    private string? _appliedMemoryHigh;
+    private readonly HashSet<string> _externallyManagedScopeProperties = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _scopePropertiesCaptured;
 
     private sealed class ProcessAffinityState
     {
@@ -60,7 +62,20 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private bool _trimmed;
 
-    private bool _ioPriorityApplied;
+    private sealed class IoPriorityState
+    {
+        public int Original { get; set; }
+
+        public int Applied { get; set; }
+    }
+
+    private readonly Dictionary<int, Dictionary<int, IoPriorityState>> _ioPrioritiesByProcess = [];
+
+    private readonly Dictionary<int, HashSet<int>> _ioPriorityExternalOverridesByProcess = [];
+
+    private readonly HashSet<int> _ioPriorityApplyFailures = [];
+
+    private readonly HashSet<int> _ioPriorityRestoreFailures = [];
 
     private string? _lastFailure;
 
@@ -112,37 +127,58 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         bool mocktailPowerBoost = MocktailPerformanceEngine.IsPowerBoostActiveForMocktail(settings);
         if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope))
         {
-            _scope = null;
             IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
+            if (_scope.HasValue)
+            {
+                if (!RestoreScopeProperties(_scope.Value))
+                {
+                    RestoreAffinity();
+                    ApplyIoPriorityForProcesses(directPids, mocktailPowerBoost);
+                    return;
+                }
+                _scope = null;
+                _originalScopeProperties.Clear();
+                _externallyManagedScopeProperties.Clear();
+                _scopePropertiesCaptured = false;
+            }
+
+            ApplyIoPriorityForProcesses(directPids, mocktailPowerBoost);
             if (directPids.Count > 0)
             {
                 ApplyCpuLimitForProcesses(settings, directPids);
-                if (mocktailPowerBoost && !_ioPriorityApplied)
-                {
-                    if (LinuxSoberResources.TrySetBestEffortIoPriority(directPids, 0))
-                    {
-                        _ioPriorityApplied = true;
-                        App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority to best effort class 0");
-                    }
-                }
                 return;
             }
+
             RestoreAffinity();
             ResetApplied();
             return;
         }
+
         if (_scope != scope)
         {
+            if (_scope.HasValue && !RestoreScopeProperties(_scope.Value))
+            {
+                RestoreAffinity();
+                ApplyIoPriorityForProcesses(LinuxSoberResources.GetProcessIds(scope), mocktailPowerBoost);
+                return;
+            }
+
             RestoreAffinity();
             _scope = scope;
+            _originalScopeProperties.Clear();
+            _appliedScopeProperties.Clear();
+            _externallyManagedScopeProperties.Clear();
+            _scopePropertiesCaptured = false;
+            CaptureOriginalScopeProperties(scope);
             ResetApplied();
+        }
+        else if (!_scopePropertiesCaptured)
+        {
+            CaptureOriginalScopeProperties(scope);
         }
 
         bool focused = IsFocused();
         int weight = ResolveWeight(settings, focused, mocktailPowerBoost);
-        int ioWeight = mocktailPowerBoost && focused ? 500 : DefaultWeight;
-        string memoryHigh =
-            settings.RobloxMemoryLimitEnabled && !focused ? RobloxMemoryLimit.Clamp(settings.RobloxMemoryLimitMb) + "M" : NoMemoryLimit;
         if (settings.RobloxMemoryLimitEnabled && focused && !_foregroundLimitExplained)
         {
             _foregroundLimitExplained = true;
@@ -151,63 +187,415 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 "The Roblox memory limit only applies while Roblox is in the background, a Linux memory cap makes the kernel stall the game when it gets close"
             );
         }
-        List<string> assignments = new List<string>();
-        if (_appliedWeight != weight)
+
+        ApplyScopeProperties(scope, settings, weight, mocktailPowerBoost, focused);
+
+        IReadOnlyList<int> scopePids = LinuxSoberResources.GetProcessIds(scope);
+        ApplyIoPriorityForProcesses(scopePids, mocktailPowerBoost);
+        ApplyCpuLimitForProcesses(settings, scopePids);
+        ApplyTrim(settings, focused, scope);
+    }
+
+    private void ApplyIoPriorityForProcesses(IReadOnlyList<int> processIds, bool boost)
+    {
+        HashSet<int> activePids = processIds.Where(pid => pid > 0).ToHashSet();
+        foreach (int stalePid in _ioPrioritiesByProcess.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+            RestoreIoPriorityForProcess(stalePid);
+        foreach (int stalePid in _ioPriorityExternalOverridesByProcess.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+            _ioPriorityExternalOverridesByProcess.Remove(stalePid);
+
+        int desired = (2 << 13); // Best-effort class, priority 0.
+        foreach (int processId in activePids)
         {
-            assignments.Add("CPUWeight=" + weight);
-        }
-        if (_appliedIoWeight != ioWeight)
-        {
-            assignments.Add("IOWeight=" + ioWeight);
-        }
-        if (_appliedMemoryHigh != memoryHigh)
-        {
-            assignments.Add("MemoryHigh=" + memoryHigh);
-        }
-        if (assignments.Count > 0)
-        {
-            if (LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
+            IReadOnlyList<int> threadIds = LinuxSoberResources.GetThreadIds(processId);
+            if (!boost)
             {
-                if (_appliedWeight != weight)
-                {
-                    App.Logger.WriteLine(
-                        LogIdent,
-                        "Roblox CPU share set to " + weight + (focused ? " while Roblox is focused" : " while Roblox is unfocused")
-                    );
-                }
-                if (_appliedIoWeight != ioWeight && ioWeight != DefaultWeight)
-                {
-                    App.Logger.WriteLine(LogIdent, "Roblox I/O share boosted to " + ioWeight + " while focused");
-                }
-                if (_appliedMemoryHigh != memoryHigh)
-                {
-                    App.Logger.WriteLine(
-                        LogIdent,
-                        memoryHigh == NoMemoryLimit ? "Roblox memory limit removed" : "Roblox memory limit set to " + memoryHigh + "B"
-                    );
-                }
-                _appliedWeight = weight;
-                _appliedIoWeight = ioWeight;
-                _appliedMemoryHigh = memoryHigh;
-                _lastFailure = null;
+                _ioPriorityExternalOverridesByProcess.Remove(processId);
+                _ioPriorityApplyFailures.Remove(processId);
+                RestoreIoPriorityForProcess(processId);
+                continue;
             }
-            else if (_lastFailure != error)
+            if (threadIds.Count == 0)
+                continue;
+
+            if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
+            {
+                tracked = [];
+                _ioPrioritiesByProcess[processId] = tracked;
+            }
+            if (!_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out HashSet<int>? externallyManaged))
+            {
+                externallyManaged = [];
+                _ioPriorityExternalOverridesByProcess[processId] = externallyManaged;
+            }
+
+            HashSet<int> activeTids = threadIds.ToHashSet();
+            foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
+                tracked.Remove(staleTid);
+            externallyManaged.RemoveWhere(tid => !activeTids.Contains(tid));
+
+            bool appliedAny = false;
+            foreach (int threadId in activeTids)
+            {
+                if (externallyManaged.Contains(threadId))
+                    continue;
+
+                if (tracked.TryGetValue(threadId, out IoPriorityState? appliedState))
+                {
+                    if (!LinuxSoberResources.TryGetIoPriority(threadId, out int current))
+                        continue;
+
+                    if (current == appliedState.Applied)
+                        continue;
+
+                    // Another scheduler changed this task after Voidstrap. Preserve
+                    // its new value and do not reapply our override until re-enabled.
+                    tracked.Remove(threadId);
+                    externallyManaged.Add(threadId);
+                    continue;
+                }
+
+                if (!LinuxSoberResources.TryGetIoPriority(threadId, out int original))
+                {
+                    if (_ioPriorityApplyFailures.Add(processId))
+                        App.Logger.WriteLine(
+                            LogIdent,
+                            "Mocktail I/O priority boost skipped for process " + processId + " because an original thread priority could not be read"
+                        );
+                    continue;
+                }
+
+                if (original == desired)
+                {
+                    _ioPriorityApplyFailures.Remove(processId);
+                    continue;
+                }
+
+                if (LinuxSoberResources.TrySetIoPriority(threadId, desired))
+                {
+                    tracked[threadId] = new IoPriorityState
+                    {
+                        Original = original,
+                        Applied = desired
+                    };
+                    appliedAny = true;
+                    _ioPriorityApplyFailures.Remove(processId);
+                    _ioPriorityRestoreFailures.Remove(processId);
+                }
+                else if (_ioPriorityApplyFailures.Add(processId))
+                {
+                    App.Logger.WriteLine(
+                        LogIdent,
+                        "Mocktail I/O priority could not be raised for process " + processId + "; the optimizer will retry"
+                    );
+                }
+            }
+
+            if (tracked.Count == 0)
+                _ioPrioritiesByProcess.Remove(processId);
+            if (appliedAny)
+                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority for process " + processId + " threads to best-effort class 0");
+        }
+    }
+
+    private void RestoreIoPriorityForProcess(int processId)
+    {
+        if (!ProcessScan.IsAlive(processId))
+        {
+            _ioPrioritiesByProcess.Remove(processId);
+            _ioPriorityExternalOverridesByProcess.Remove(processId);
+            _ioPriorityApplyFailures.Remove(processId);
+            _ioPriorityRestoreFailures.Remove(processId);
+            return;
+        }
+
+        HashSet<int> activeTids = LinuxSoberResources.GetThreadIds(processId).ToHashSet();
+        if (activeTids.Count == 0)
+            return;
+
+        if (_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out HashSet<int>? externallyManaged))
+        {
+            externallyManaged.RemoveWhere(tid => !activeTids.Contains(tid));
+            if (externallyManaged.Count == 0)
+                _ioPriorityExternalOverridesByProcess.Remove(processId);
+        }
+
+        if (!_ioPrioritiesByProcess.TryGetValue(processId, out Dictionary<int, IoPriorityState>? tracked))
+        {
+            _ioPriorityRestoreFailures.Remove(processId);
+            return;
+        }
+
+        foreach (int staleTid in tracked.Keys.Where(tid => !activeTids.Contains(tid)).ToArray())
+            tracked.Remove(staleTid);
+
+        foreach (KeyValuePair<int, IoPriorityState> entry in tracked.ToArray())
+        {
+            int threadId = entry.Key;
+            IoPriorityState state = entry.Value;
+            if (!LinuxSoberResources.TryGetIoPriority(threadId, out int current))
+                continue;
+
+            if (current != state.Applied)
+            {
+                // A later tool changed this task; preserve its new value.
+                tracked.Remove(threadId);
+                if (!_ioPriorityExternalOverridesByProcess.TryGetValue(processId, out externallyManaged))
+                {
+                    externallyManaged = [];
+                    _ioPriorityExternalOverridesByProcess[processId] = externallyManaged;
+                }
+                externallyManaged.Add(threadId);
+                continue;
+            }
+
+            if (LinuxSoberResources.TrySetIoPriority(threadId, state.Original))
+                tracked.Remove(threadId);
+        }
+
+        if (tracked.Count == 0)
+        {
+            _ioPrioritiesByProcess.Remove(processId);
+            _ioPriorityRestoreFailures.Remove(processId);
+            App.Logger.WriteLine(LogIdent, "Restored original I/O priority for process " + processId + " threads");
+        }
+        else if (_ioPriorityRestoreFailures.Add(processId))
+        {
+            App.Logger.WriteLine(
+                LogIdent,
+                "Original I/O priority could not be restored for some threads in process " + processId + "; restoration will be retried"
+            );
+        }
+    }
+
+    private void RestoreIoPriorities()
+    {
+        foreach (int processId in _ioPrioritiesByProcess.Keys.ToArray())
+            RestoreIoPriorityForProcess(processId);
+    }
+
+    private void RestoreIoPrioritiesBeforeShutdown()
+    {
+        RestoreIoPriorities();
+        for (int attempt = 0; _ioPrioritiesByProcess.Count > 0 && attempt < 2; attempt++)
+        {
+            Thread.Sleep(200);
+            RestoreIoPriorities();
+        }
+
+        if (_ioPrioritiesByProcess.Count > 0)
+        {
+            App.Logger.WriteLine(
+                LogIdent,
+                "Original I/O priority could not be restored for "
+                    + _ioPrioritiesByProcess.Count
+                    + " process(es); their remaining thread priorities may persist until those tasks exit"
+            );
+        }
+    }
+
+    private void CaptureOriginalScopeProperties(LinuxSoberScope scope)
+    {
+        Dictionary<string, string> captured = LinuxSoberResources.ReadProperties(
+            scope,
+            ManagedScopeProperties,
+            out List<string> failures
+        );
+        foreach (KeyValuePair<string, string> pair in captured)
+            _originalScopeProperties[pair.Key] = pair.Value;
+
+        foreach (string failure in failures)
+            App.Logger.WriteLine(LogIdent, "Could not capture the original cgroup setting: " + failure);
+
+        if (captured.Count == 0)
+            App.Logger.WriteLine(LogIdent, "No original cgroup resource settings could be read; CPU share, I/O share and memory-high overrides will be skipped");
+
+        _scopePropertiesCaptured = true;
+    }
+
+    private void ApplyScopeProperties(
+        LinuxSoberScope scope,
+        AppSettings settings,
+        int weight,
+        bool mocktailPowerBoost,
+        bool focused
+    )
+    {
+        if (_originalScopeProperties.Count == 0)
+            return;
+
+        if (_appliedScopeProperties.Count > 0)
+        {
+            Dictionary<string, string> currentValues = LinuxSoberResources.ReadProperties(
+                scope,
+                _appliedScopeProperties.Keys.ToArray(),
+                out List<string> failures
+            );
+            if (failures.Count > 0)
+            {
+                if (_lastFailure != failures[0])
+                {
+                    _lastFailure = failures[0];
+                    App.Logger.WriteLine(LogIdent, "Could not verify ownership of Linux resource settings: " + string.Join("; ", failures));
+                }
+                return;
+            }
+
+            foreach (KeyValuePair<string, string> applied in _appliedScopeProperties.ToArray())
+            {
+                if (!currentValues.TryGetValue(applied.Key, out string? current))
+                    return;
+
+                if (!string.Equals(current, applied.Value, StringComparison.Ordinal))
+                {
+                    _appliedScopeProperties.Remove(applied.Key);
+                    _externallyManagedScopeProperties.Add(applied.Key);
+                    App.Logger.WriteLine(
+                        LogIdent,
+                        "Another manager changed " + applied.Key + " after Voidstrap applied it; preserving the external value"
+                    );
+                }
+            }
+        }
+
+        Dictionary<string, string> overrides = new(StringComparer.OrdinalIgnoreCase);
+        if (weight != DefaultWeight)
+            overrides["CPUWeight"] = weight.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (mocktailPowerBoost && focused)
+            overrides["IOWeight"] = "500";
+        if (settings.RobloxMemoryLimitEnabled && !focused)
+            overrides["MemoryHigh"] = RobloxMemoryLimit.Clamp(settings.RobloxMemoryLimitMb) + "M";
+
+        List<(string Property, string Value)> changes = [];
+        foreach (KeyValuePair<string, string> original in _originalScopeProperties)
+        {
+            if (_externallyManagedScopeProperties.Contains(original.Key))
+                continue;
+
+            string desired = overrides.TryGetValue(original.Key, out string? requested)
+                ? requested
+                : original.Value;
+
+            if (_appliedScopeProperties.TryGetValue(original.Key, out string? previouslyApplied))
+            {
+                if (string.Equals(previouslyApplied, desired, StringComparison.Ordinal))
+                    continue;
+            }
+            else if (string.Equals(original.Value, desired, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            changes.Add((original.Key, desired));
+        }
+
+        if (changes.Count == 0)
+            return;
+
+        List<string> assignments = changes
+            .Select(change => change.Property + "=" + change.Value)
+            .ToList();
+        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
+        {
+            if (_lastFailure != error)
             {
                 _lastFailure = error;
                 App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be applied: " + error);
             }
+            return;
         }
-        IReadOnlyList<int> scopePids = LinuxSoberResources.GetProcessIds(scope);
-        if (mocktailPowerBoost && !_ioPriorityApplied && scopePids.Count > 0)
+
+        foreach ((string property, string value) in changes)
         {
-            if (LinuxSoberResources.TrySetBestEffortIoPriority(scopePids, 0))
-            {
-                _ioPriorityApplied = true;
-                App.Logger.WriteLine(LogIdent, "Raised Mocktail I/O priority to best effort class 0");
-            }
+            string original = _originalScopeProperties[property];
+            if (string.Equals(value, original, StringComparison.Ordinal))
+                _appliedScopeProperties.Remove(property);
+            else
+                _appliedScopeProperties[property] = value;
+
+            if (property == "CPUWeight")
+                App.Logger.WriteLine(LogIdent, "Roblox CPU share set to " + value + (focused ? " while Roblox is focused" : " while Roblox is unfocused"));
+            else if (property == "IOWeight" && value != original)
+                App.Logger.WriteLine(LogIdent, "Roblox I/O share boosted to " + value + " while focused");
+            else if (property == "MemoryHigh")
+                App.Logger.WriteLine(
+                    LogIdent,
+                    value == original ? "Restored original Roblox memory-high limit" : "Roblox memory-high limit set to " + value
+                );
         }
-        ApplyCpuLimitForProcesses(settings, scopePids);
-        ApplyTrim(settings, focused, scope);
+        _lastFailure = null;
+    }
+
+    private bool RestoreScopeProperties(LinuxSoberScope scope)
+    {
+        if (_appliedScopeProperties.Count == 0)
+            return true;
+
+        Dictionary<string, string> currentValues = LinuxSoberResources.ReadProperties(
+            scope,
+            _appliedScopeProperties.Keys.ToArray(),
+            out List<string> failures
+        );
+        if (failures.Count > 0)
+        {
+            string error = string.Join("; ", failures);
+            if (_lastFailure != error)
+            {
+                _lastFailure = error;
+                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be checked before restoration: " + error);
+            }
+            return false;
+        }
+
+        List<string> assignments = [];
+        foreach (KeyValuePair<string, string> applied in _appliedScopeProperties.ToArray())
+        {
+            if (!currentValues.TryGetValue(applied.Key, out string? current))
+                return false;
+
+            if (!string.Equals(current, applied.Value, StringComparison.Ordinal))
+            {
+                // A different manager took ownership of this property. Do not
+                // overwrite its newer value with the snapshot captured at launch.
+                _appliedScopeProperties.Remove(applied.Key);
+                _externallyManagedScopeProperties.Add(applied.Key);
+                App.Logger.WriteLine(
+                    LogIdent,
+                    "Another manager changed " + applied.Key + " before shutdown; preserving the external value"
+                );
+                continue;
+            }
+
+            if (_originalScopeProperties.TryGetValue(applied.Key, out string? original))
+                assignments.Add(applied.Key + "=" + original);
+        }
+
+        if (assignments.Count == 0)
+        {
+            _lastFailure = null;
+            return true;
+        }
+
+        if (!LinuxSoberResources.TrySetProperties(scope, assignments, out string setError))
+        {
+            if (_lastFailure != setError)
+            {
+                _lastFailure = setError;
+                App.Logger.WriteLine(LogIdent, "Original cgroup resource settings could not be restored: " + setError);
+            }
+            return false;
+        }
+
+        foreach (string assignment in assignments)
+        {
+            int separator = assignment.IndexOf('=');
+            if (separator > 0)
+                _appliedScopeProperties.Remove(assignment[..separator]);
+        }
+
+        _lastFailure = null;
+        App.Logger.WriteLine(LogIdent, "Original cgroup CPU, I/O and memory-high settings restored");
+        return true;
     }
 
     private void ApplyCpuLimitForProcesses(AppSettings settings, IReadOnlyList<int> processIds)
@@ -523,45 +911,49 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         }
     }
 
+    private void RestoreScopePropertiesBeforeShutdown()
+    {
+        if (!_scope.HasValue)
+            return;
+
+        LinuxSoberScope scope = _scope.Value;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (RestoreScopeProperties(scope))
+            {
+                _scope = null;
+                _originalScopeProperties.Clear();
+                _externallyManagedScopeProperties.Clear();
+                _scopePropertiesCaptured = false;
+                return;
+            }
+
+            if (attempt < 2)
+                Thread.Sleep(200);
+        }
+
+        App.Logger.WriteLine(
+            LogIdent,
+            "Could not restore the original cgroup properties before shutdown; the cgroup may retain the last applied values until it exits"
+        );
+    }
+
     private void Restore()
     {
-        if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope) || _scope != scope)
-        {
-            RestoreAffinityBeforeShutdown();
-            ResetApplied();
-            return;
-        }
-        List<string> assignments = new List<string>();
-        if (_appliedWeight.HasValue && _appliedWeight != DefaultWeight)
-        {
-            assignments.Add("CPUWeight=" + DefaultWeight);
-        }
-        if (_appliedIoWeight.HasValue && _appliedIoWeight != DefaultWeight)
-        {
-            assignments.Add("IOWeight=" + DefaultWeight);
-        }
-        if (_appliedMemoryHigh != null && _appliedMemoryHigh != NoMemoryLimit)
-        {
-            assignments.Add("MemoryHigh=" + NoMemoryLimit);
-        }
-        if (assignments.Count > 0 && !LinuxSoberResources.TrySetProperties(scope, assignments, out string error))
-        {
-            App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be restored: " + error);
-        }
+        RestoreScopePropertiesBeforeShutdown();
         RestoreAffinityBeforeShutdown();
+        RestoreIoPrioritiesBeforeShutdown();
         ResetApplied();
     }
 
     private void ResetApplied()
     {
-        _appliedWeight = null;
-        _appliedIoWeight = null;
-        _appliedMemoryHigh = null;
         _affinityCaptureFailures.Clear();
         _affinityApplyFailures.Clear();
         _unfocusedSince = 0;
         _trimmed = false;
-        _ioPriorityApplied = false;
+        _ioPriorityApplyFailures.Clear();
+        _ioPriorityRestoreFailures.Clear();
     }
 
     private static bool IsFocused()

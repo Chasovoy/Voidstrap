@@ -21,6 +21,8 @@ public static partial class LinuxSoberResources
 
 	private static readonly Lazy<string?> FlatpakSpawn = new(() => new Voidstrap.Core.SystemProcessService().FindExecutable("flatpak-spawn"));
 
+	private static readonly Lazy<string?> Ionice = new(() => new Voidstrap.Core.SystemProcessService().FindExecutable("ionice"));
+
 	private static readonly Lazy<bool> HostSupport = new(() => RunHost(["sh", "-c", "test -f /sys/fs/cgroup/cgroup.controllers && command -v systemctl >/dev/null && command -v taskset >/dev/null"], out _, 3000));
 
 	private static readonly Lazy<bool> HostTaskset = new(() => RunHost(["sh", "-c", "command -v taskset >/dev/null"], out _, 3000));
@@ -106,6 +108,26 @@ public static partial class LinuxSoberResources
 		}
 	}
 
+	private static void StopTimedOutProcess(Process process)
+	{
+		try
+		{
+			if (!process.HasExited)
+				process.Kill(entireProcessTree: true);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+		{
+		}
+
+		try
+		{
+			process.WaitForExit(1000);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+		{
+		}
+	}
+
 	private static bool RunHost(IReadOnlyList<string> arguments, out string output, int timeoutMilliseconds = CommandTimeoutMilliseconds)
 	{
 		output = "";
@@ -134,13 +156,7 @@ public static partial class LinuxSoberResources
 			Task<string> standardError = process.StandardError.ReadToEndAsync();
 			if (!process.WaitForExit(timeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				output = "the host command did not answer in time";
 				return false;
 			}
@@ -199,46 +215,195 @@ public static partial class LinuxSoberResources
 		return processIds;
 	}
 
+	private const int IoprioClassShift = 13;
+	private const int IoprioDataMask = 0x1fff;
+	private const int IoprioClassNone = 0;
+	private const int IoprioClassRealtime = 1;
+	private const int IoprioClassBestEffort = 2;
+	private const int IoprioClassIdle = 3;
+
+	private static bool RunIonice(IReadOnlyList<string> arguments, out string output)
+	{
+		output = "";
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			List<string> hostArguments = ["ionice", .. arguments];
+			return RunHost(hostArguments, out output, 1500);
+		}
+
+		string? ionice = Ionice.Value;
+		if (string.IsNullOrWhiteSpace(ionice))
+			return false;
+
+		ProcessStartInfo startInfo = new(ionice)
+		{
+			UseShellExecute = false,
+			CreateNoWindow = true,
+			RedirectStandardOutput = true,
+			RedirectStandardError = true
+		};
+		foreach (string argument in arguments)
+			startInfo.ArgumentList.Add(argument);
+
+		try
+		{
+			using Process? process = Process.Start(startInfo);
+			if (process is null)
+				return false;
+			Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
+			Task<string> standardError = process.StandardError.ReadToEndAsync();
+			if (!process.WaitForExit(1500))
+			{
+				try
+				{
+					process.Kill(entireProcessTree: true);
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+				{
+				}
+				try
+				{
+					process.WaitForExit(1000);
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+				{
+				}
+				return false;
+			}
+
+			output = standardOutput.Wait(1000) ? standardOutput.Result : "";
+			if (process.ExitCode == 0)
+				return true;
+			if (output.Length == 0 && standardError.Wait(1000))
+				output = standardError.Result.Trim();
+			return false;
+		}
+		catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+		{
+			output = ex.Message;
+			return false;
+		}
+	}
+
+	private static bool TryParseIoPriority(string output, out int encoded)
+	{
+		encoded = 0;
+		string text = output.ToLowerInvariant();
+		int priorityClass =
+			text.Contains("realtime", StringComparison.Ordinal) ? IoprioClassRealtime
+			: text.Contains("best-effort", StringComparison.Ordinal) ? IoprioClassBestEffort
+			: text.Contains("idle", StringComparison.Ordinal) ? IoprioClassIdle
+			: text.Contains("none", StringComparison.Ordinal) ? IoprioClassNone
+			: -1;
+		if (priorityClass < 0)
+			return false;
+
+		int data = 0;
+		int priorityIndex = text.IndexOf("prio ", StringComparison.Ordinal);
+		if (priorityIndex >= 0)
+		{
+			string remainder = text[(priorityIndex + 5)..].TrimStart();
+			int length = 0;
+			while (length < remainder.Length && char.IsDigit(remainder[length]))
+				length++;
+			if (length == 0 || !int.TryParse(remainder.AsSpan(0, length), NumberStyles.None, CultureInfo.InvariantCulture, out data))
+				return false;
+		}
+		else if (priorityClass is IoprioClassRealtime or IoprioClassBestEffort)
+		{
+			return false;
+		}
+
+		if (priorityClass == IoprioClassIdle)
+			data = 0;
+		if (data < 0 || data > IoprioDataMask)
+			return false;
+		encoded = (priorityClass << IoprioClassShift) | data;
+		return true;
+	}
+
+	public static IReadOnlyList<int> GetThreadIds(int processId)
+	{
+		if (processId <= 0)
+			return [];
+
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			string command =
+				"for entry in /proc/$1/task/*; do "
+				+ "[ -d \"$entry\" ] || continue; "
+				+ "printf '%s\\n' \"${entry##*/}\"; "
+				+ "done";
+			if (!RunHost(["sh", "-c", command, "sh", processId.ToString(CultureInfo.InvariantCulture)], out string output))
+				return [];
+
+			return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				.Select(raw => int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int tid) ? tid : 0)
+				.Where(tid => tid > 0)
+				.Distinct()
+				.Order()
+				.ToArray();
+		}
+
+		string taskRoot = "/proc/" + processId.ToString(CultureInfo.InvariantCulture) + "/task";
+		try
+		{
+			return Directory.EnumerateDirectories(taskRoot)
+				.Select(path => int.TryParse(Path.GetFileName(path), NumberStyles.None, CultureInfo.InvariantCulture, out int tid) ? tid : 0)
+				.Where(tid => tid > 0)
+				.Distinct()
+				.Order()
+				.ToArray();
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return [];
+		}
+	}
+
+	public static bool TryGetIoPriority(int processId, out int encoded)
+	{
+		encoded = 0;
+		if (!HostSystem.UsesLinuxHost || processId <= 0)
+			return false;
+		if (!RunIonice(["-p", processId.ToString(CultureInfo.InvariantCulture)], out string output))
+			return false;
+		return TryParseIoPriority(output, out encoded);
+	}
+
+	public static bool TrySetIoPriority(int processId, int encoded)
+	{
+		if (!HostSystem.UsesLinuxHost || processId <= 0)
+			return false;
+		int priorityClass = (encoded >> IoprioClassShift) & 0x7;
+		int data = encoded & IoprioDataMask;
+		if (priorityClass is < IoprioClassNone or > IoprioClassIdle)
+			return false;
+
+		List<string> arguments = ["-c", priorityClass.ToString(CultureInfo.InvariantCulture)];
+		if (priorityClass is IoprioClassRealtime or IoprioClassBestEffort)
+		{
+			if (data > 7)
+				return false;
+			arguments.Add("-n");
+			arguments.Add(data.ToString(CultureInfo.InvariantCulture));
+		}
+		arguments.Add("-p");
+		arguments.Add(processId.ToString(CultureInfo.InvariantCulture));
+		return RunIonice(arguments, out _);
+	}
+
 	public static bool TrySetBestEffortIoPriority(IReadOnlyList<int> processIds, int priority = 0)
 	{
 		if (!HostSystem.UsesLinuxHost || processIds.Count == 0)
 			return false;
 		int clamped = Math.Clamp(priority, 0, 7);
+		int encoded = (IoprioClassBestEffort << IoprioClassShift) | clamped;
 		bool applied = false;
-		foreach (int pid in processIds)
+		foreach (int processId in processIds)
 		{
-			if (pid <= 0)
-				continue;
-			string[] args = ["-c", "2", "-n", clamped.ToString(CultureInfo.InvariantCulture), "-p", pid.ToString(CultureInfo.InvariantCulture)];
-			if (LinuxFlatpakHost.IsSandboxed)
-			{
-				if (RunHost(["ionice", .. args], out _, 1500))
-					applied = true;
-			}
-			else
-			{
-				try
-				{
-					string? ionice = new Voidstrap.Core.SystemProcessService().FindExecutable("ionice");
-					if (string.IsNullOrWhiteSpace(ionice))
-						return false;
-					ProcessStartInfo startInfo = new(ionice)
-					{
-						UseShellExecute = false,
-						CreateNoWindow = true,
-						RedirectStandardOutput = true,
-						RedirectStandardError = true
-					};
-					foreach (string arg in args)
-						startInfo.ArgumentList.Add(arg);
-					using Process? process = Process.Start(startInfo);
-					if (process is not null && process.WaitForExit(1500) && process.ExitCode == 0)
-						applied = true;
-				}
-				catch (Exception)
-				{
-				}
-			}
+			if (processId > 0 && TrySetIoPriority(processId, encoded))
+				applied = true;
 		}
 		return applied;
 	}
@@ -319,13 +484,7 @@ public static partial class LinuxSoberResources
 			_ = process.StandardOutput.ReadToEndAsync();
 			if (!process.WaitForExit(CommandTimeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				error = "systemctl did not answer in time";
 				return false;
 			}
@@ -339,6 +498,127 @@ public static partial class LinuxSoberResources
 			error = ex.Message;
 			return false;
 		}
+	}
+
+	private static string? GetCgroupPropertyFile(string property) => property switch
+	{
+		"CPUWeight" => "cpu.weight",
+		"IOWeight" => "io.weight",
+		"MemoryHigh" => "memory.high",
+		_ => null,
+	};
+
+	private static string NormalizeCgroupPropertyValue(string property, string raw)
+	{
+		raw = raw.Trim();
+		if (property.Equals("MemoryHigh", StringComparison.OrdinalIgnoreCase) && raw.Equals("max", StringComparison.OrdinalIgnoreCase))
+			return "infinity";
+
+		if (property.Equals("IOWeight", StringComparison.OrdinalIgnoreCase))
+		{
+			foreach (string line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			{
+				string[] parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+				if (
+					parts.Length >= 2
+					&& parts[0].Equals("default", StringComparison.OrdinalIgnoreCase)
+					&& int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int weight)
+					&& weight is >= 1 and <= 10000
+				)
+					return weight.ToString(CultureInfo.InvariantCulture);
+			}
+			throw new InvalidDataException("The default I/O weight could not be parsed from cgroup v2 io.weight");
+		}
+
+		return raw;
+	}
+
+	/// <summary>Reads the original cgroup v2 values used by the resource optimizer.</summary>
+	public static Dictionary<string, string> ReadProperties(
+		LinuxSoberScope scope,
+		IReadOnlyList<string> propertyNames,
+		out List<string> failures
+	)
+	{
+		Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
+		failures = [];
+
+		List<(string Property, string Path)> requested = [];
+		foreach (string property in propertyNames)
+		{
+			string? fileName = GetCgroupPropertyFile(property);
+			if (fileName == null)
+			{
+				failures.Add(property + ": unsupported cgroup property");
+				continue;
+			}
+			requested.Add((property, Path.Combine(scope.CgroupDirectory, fileName)));
+		}
+
+		if (LinuxFlatpakHost.IsSandboxed)
+		{
+			if (requested.Count == 0)
+				return values;
+
+			string command =
+				"while [ \"$#\" -gt 1 ]; do "
+				+ "property=\"$1\"; file=\"$2\"; shift 2; "
+				+ "if [ ! -r \"$file\" ]; then printf '%s=__UNREADABLE__\\n' \"$property\"; continue; fi; "
+				+ "if [ \"$property\" = IOWeight ]; then "
+				+ "value=; while read -r device weight rest; do if [ \"$device\" = default ]; then value=\"$weight\"; break; fi; done < \"$file\"; "
+				+ "[ -n \"$value\" ] || exit 1; "
+				+ "else value=$(cat \"$file\") || exit 1; fi; "
+				+ "printf '%s=%s\\n' \"$property\" \"$value\"; "
+				+ "done";
+			List<string> arguments = ["sh", "-c", command, "sh"];
+			foreach ((string property, string file) in requested)
+			{
+				arguments.Add(property);
+				arguments.Add(file);
+			}
+
+			if (!RunHost(arguments, out string output))
+			{
+				failures.Add("host cgroup properties could not be read: " + output);
+				return values;
+			}
+
+			foreach (string raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+			{
+				int separator = raw.IndexOf('=');
+				if (separator <= 0)
+					continue;
+				string property = raw[..separator];
+				string value = raw[(separator + 1)..].Trim();
+				if (value == "__UNREADABLE__")
+				{
+					failures.Add(property + ": cgroup file could not be read");
+					continue;
+				}
+				try
+				{
+					values[property] = NormalizeCgroupPropertyValue(property, value);
+				}
+				catch (InvalidDataException ex)
+				{
+					failures.Add(property + ": " + ex.Message);
+				}
+			}
+			return values;
+		}
+
+		foreach ((string property, string file) in requested)
+		{
+			try
+			{
+				values[property] = NormalizeCgroupPropertyValue(property, File.ReadAllText(file));
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				failures.Add(property + ": " + ex.Message);
+			}
+		}
+		return values;
 	}
 
 	public static byte[]? TryReadAffinity(int processId)
