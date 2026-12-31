@@ -279,8 +279,12 @@ internal static class SelectiveSettingsProfiles
                 throw new InvalidDataException("Unsupported enum value for setting: " + propertyName);
         }
 
-        if (value is string text && (text.Length > 64 || text.Any(char.IsControl)))
-            throw new InvalidDataException("Invalid text value for setting: " + propertyName);
+        if (value is string text)
+        {
+            int maximumLength = propertyName == "CustomAccentGradient" ? 4096 : 64;
+            if (text.Length > maximumLength || text.Any(char.IsControl))
+                throw new InvalidDataException("Invalid text value for setting: " + propertyName);
+        }
 
         if (propertyName == "MaxConcurrentDownloads"
             && value is int downloads
