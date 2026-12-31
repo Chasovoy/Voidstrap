@@ -399,23 +399,23 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
             state.AppliedThreadMasks.Remove(staleThreadId);
         }
 
-        Dictionary<int, byte[]> restoreMasks = [];
-        foreach (KeyValuePair<int, byte[]> current in currentThreads)
-        {
-            if (!state.AppliedThreadMasks.ContainsKey(current.Key))
-                continue;
-
-            byte[] originalMask = state.OriginalThreadMasks.TryGetValue(current.Key, out byte[]? captured)
-                ? captured
-                : state.DefaultOriginalMask;
-            restoreMasks[current.Key] = originalMask;
-        }
-
-        if (restoreMasks.Count == 0)
+        if (state.AppliedThreadMasks.Count == 0)
         {
             _affinitiesByPid.Remove(processId);
             _affinityApplyFailures.Remove(processId);
             return;
+        }
+
+        // Restore every live thread. Threads created since the last scan may have
+        // inherited the limited mask from their creator, so use the captured
+        // process baseline when their individual pre-optimization mask is unknown.
+        Dictionary<int, byte[]> restoreMasks = [];
+        foreach (int threadId in currentThreadIds)
+        {
+            byte[] originalMask = state.OriginalThreadMasks.TryGetValue(threadId, out byte[]? captured)
+                ? captured
+                : state.DefaultOriginalMask;
+            restoreMasks[threadId] = originalMask;
         }
 
         HashSet<int> restoredThreads = LinuxSoberResources.ApplyThreadAffinities(restoreMasks);
