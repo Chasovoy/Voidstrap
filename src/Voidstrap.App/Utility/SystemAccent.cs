@@ -206,7 +206,9 @@ internal static partial class SystemAccent
         if (string.IsNullOrWhiteSpace(value))
             return false;
         string[] parts = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length < 3 || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double angle))
+        if (parts.Length < 3
+            || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double angle)
+            || !double.IsFinite(angle))
             return false;
         ThemeGradient parsed = new() { Angle = Math.Clamp(angle, 0, 360) };
         foreach (string part in parts.Skip(1).Take(ThemeGradient.MaximumStops))
@@ -214,7 +216,8 @@ internal static partial class SystemAccent
             int at = part.IndexOf('@');
             if (at < 0
                 || !TryParseColor(part[..at], out Color color)
-                || !double.TryParse(part[(at + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double offset))
+                || !double.TryParse(part[(at + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double offset)
+                || !double.IsFinite(offset))
                 return false;
             parsed.Stops.Add(new ThemeGradientStop { Color = color, Offset = Math.Clamp(offset, 0, 100) / 100.0 });
         }
