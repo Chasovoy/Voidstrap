@@ -97,9 +97,15 @@ internal static class ManagedModStore
         bool shared = false;
         try
         {
-            shared = SharedSync?.WaitOne(TimeSpan.FromSeconds(10)) == true;
-            if (!shared && SharedSync != null)
-                App.Logger?.WriteLine(LOG_IDENT, "Another Voidstrap is still using the mod library, continuing without it");
+            if (SharedSync != null)
+            {
+                shared = SharedSync.WaitOne(TimeSpan.FromSeconds(10));
+                if (!shared)
+                {
+                    App.Logger?.WriteLine(LOG_IDENT, "The managed mod library is busy in another Voidstrap process");
+                    throw new TimeoutException("The managed mod library is busy in another Voidstrap process. Try again after that operation finishes.");
+                }
+            }
         }
         catch (AbandonedMutexException)
         {
@@ -117,9 +123,15 @@ internal static class ManagedModStore
     {
         public void Dispose()
         {
-            if (shared)
-                SharedSync!.ReleaseMutex();
-            Monitor.Exit(Sync);
+            try
+            {
+                if (shared)
+                    SharedSync!.ReleaseMutex();
+            }
+            finally
+            {
+                Monitor.Exit(Sync);
+            }
         }
     }
 
