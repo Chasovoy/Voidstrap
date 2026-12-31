@@ -24,12 +24,17 @@ public static class CpuTopology
 	/// <summary>Online CPUs allowed for this process and representable by Process.ProcessorAffinity.</summary>
 	public static IReadOnlyList<int> AffinityCpus => Affinity.Value;
 
-	public static IReadOnlyList<int> Select(int count) => Select(count, Affinity.Value);
+	public static IReadOnlyList<int> Select(int count) => SelectFrom(count, Online.Value);
 
 	/// <summary>Chooses CPUs from an existing process mask while preserving the topology preference.</summary>
 	public static IReadOnlyList<int> Select(int count, IReadOnlyCollection<int> allowedCpus)
 	{
 		int[] available = Affinity.Value.Where(allowedCpus.Contains).ToArray();
+		return SelectFrom(count, available);
+	}
+
+	private static IReadOnlyList<int> SelectFrom(int count, int[] available)
+	{
 		if (available.Length == 0)
 			return [];
 
