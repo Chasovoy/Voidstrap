@@ -44,7 +44,7 @@ public static class AccountVault
             throw new ArgumentException("The password is too short.", nameof(password));
         int plainLength = Encoding.UTF8.GetByteCount(cookie);
         if (plainLength is <= 0 or > MaximumPlaintextBytes)
-            throw new ArgumentException("The account session exceeds the encrypted file size limit.", nameof(cookie));
+            throw new InvalidDataException("The account session exceeds the encrypted file size limit.");
         byte[] plain = Encoding.UTF8.GetBytes(cookie);
         byte[] output = new byte[HeaderBytes + TagBytes + plain.Length];
         byte[] key = [];
