@@ -275,7 +275,14 @@ internal static class SelectiveSettingsProfiles
             if (result is null && property.PropertyType.IsValueType && Nullable.GetUnderlyingType(property.PropertyType) is null)
                 throw new InvalidDataException("A required setting cannot be null: " + property.Name);
             if (property.Name == "RobloxMemoryLimitMb" && result is int memoryLimit)
+            {
+                if (memoryLimit < RobloxMemoryLimit.MinimumMb
+                    || memoryLimit > 1_048_576
+                    || memoryLimit % RobloxMemoryLimit.StepMb != 0)
+                    throw new InvalidDataException("Unsupported Roblox memory limit.");
+
                 result = RobloxMemoryLimit.Clamp(memoryLimit);
+            }
             return result;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or FormatException or OverflowException)
