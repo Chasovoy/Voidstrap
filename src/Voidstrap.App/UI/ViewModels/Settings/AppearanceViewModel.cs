@@ -806,6 +806,17 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
 
         if (previous.ClearFont != next.ClearFont)
             TryApply("Clear font", App.ApplyClearFontToOpenWindows);
+
+        // Refresh active settings pages so bindings and cached view-model fields match the new snapshot.
+        TryApply("Settings page bindings", () =>
+        {
+            foreach (Voidstrap.UI.Elements.Settings.MainWindow window in Application.Current.Windows
+                .OfType<Voidstrap.UI.Elements.Settings.MainWindow>()
+                .ToArray())
+            {
+                window.RefreshCurrentPage();
+            }
+        });
     }
 
     public Visibility CustomThemeEditorVisibility => App.Settings.Prop.Theme2 == Theme.Custom ? Visibility.Visible : Visibility.Collapsed;
@@ -1134,6 +1145,19 @@ public class AppearanceViewModel : NotifyPropertyChangedViewModel, Voidstrap.UI.
             IsReloadingThemes = false;
         }
         SelectedCustomThemeName = App.Settings.Prop.SelectedCustomTheme ?? "";
+
+        // Settings in this category can be changed by profiles while the page remains open.
+        _clearFont = App.Settings.Prop.ClearFont;
+        OnPropertyChanged(nameof(Theme));
+        OnPropertyChanged(nameof(CustomThemeEditorVisibility));
+        OnPropertyChanged(nameof(AccentGradientEnabled));
+        OnPropertyChanged(nameof(AccentGradientDisabled));
+        OnPropertyChanged(nameof(SelectedBackdrop));
+        OnPropertyChanged(nameof(UiZoomPercent));
+        OnPropertyChanged(nameof(WindowCornerStyle));
+        OnPropertyChanged(nameof(UiCornerScale));
+        OnPropertyChanged(nameof(ClearFont));
+
         OnPropertyChanged(nameof(Dialog));
         OnPropertyChanged(nameof(CustomThemesExpanded));
         OnPropertyChanged(nameof(LauncherExtrasEnabled));
