@@ -167,7 +167,9 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             RobloxMemoryLimit.Apply(process, settings.RobloxMemoryLimitMb);
         }
-        TryApplyPriority(process, ResolvePriority(settings));
+        // TASX owns process-priority changes when enabled and must capture the true launch priority first.
+        if (!settings.TasxOptimization)
+            TryApplyPriority(process, ResolvePriority(settings));
     }
 
     public void Start()
