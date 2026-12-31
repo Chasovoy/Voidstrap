@@ -277,6 +277,8 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             {
                 try
                 {
+                    // Process caches affinity values; refresh before preserving the user's original mask.
+                    process.Refresh();
                     _originalAffinity = process.ProcessorAffinity;
                 }
                 catch
@@ -429,17 +431,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         int? limit = GetCpuLimit(selection);
         if (!limit.HasValue)
         {
-            if (originalAffinity.HasValue)
-            {
-                try
-                {
-                    process.ProcessorAffinity = originalAffinity.Value;
-                }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
-                }
-            }
+            RestoreCpuAffinity(process, originalAffinity);
             return;
         }
         int pointerBits = IntPtr.Size * 8;
