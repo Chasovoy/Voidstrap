@@ -223,6 +223,8 @@ internal static class SelectiveSettingsProfiles
 
             throw;
         }
+
+        Voidstrap.UI.ViewModels.Settings.AppearanceViewModel.ApplyProfileChanges(previous, next);
     }
 
     private static Profile Validate(Profile profile)
