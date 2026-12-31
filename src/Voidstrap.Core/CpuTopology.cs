@@ -101,7 +101,7 @@ public static class CpuTopology
 					return ParseList(line[Prefix.Length..]);
 			}
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
 		{
 		}
 
@@ -123,7 +123,7 @@ public static class CpuTopology
 		{
 			return ParseList(File.ReadAllText(path));
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
 		{
 			return [];
 		}
