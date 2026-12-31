@@ -111,7 +111,10 @@ internal static class RobloxCacheCleaner
     {
         try
         {
-            return Directory.Exists(root) ? [.. new DirectoryInfo(root).EnumerateFileSystemInfos(pattern, EveryEntry)] : [];
+            DirectoryInfo directory = new(root);
+            return Directory.Exists(root) && !IsLink(directory)
+                ? [.. directory.EnumerateFileSystemInfos(pattern, EveryEntry)]
+                : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -162,7 +165,7 @@ internal static class RobloxCacheCleaner
                     entries.Add(new FileInfo(path));
             }
             else if (IsLink(folder))
-                SetAside(path, Entries(path, "*"), doomed);
+                App.Logger?.WriteLine("RobloxCacheCleaner::SetStorageAside", "Leaving a linked Roblox storage folder untouched: " + path);
             else
                 entries.Add(folder);
         }
@@ -329,7 +332,7 @@ internal static class RobloxCacheCleaner
         }
     }
 
-    private static bool IsLink(FileSystemInfo entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget is not null;
+    private static bool IsLink(FileSystemInfo entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0;
 
     private static string NewTrash(string root) => Path.Combine(root, TrashPrefix + Guid.NewGuid().ToString("N"));
 }
