@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Voidstrap.Core;
@@ -38,9 +39,22 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
 
     private string? _appliedMemoryHigh;
 
-    private string? _appliedCpus;
+    private sealed class ProcessAffinityState
+    {
+        public byte[] DefaultOriginalMask { get; set; } = [];
 
-    private byte[]? _originalAffinity;
+        public Dictionary<int, byte[]> OriginalThreadMasks { get; } = [];
+
+        public Dictionary<int, byte[]> AppliedThreadMasks { get; } = [];
+
+        public int? LastReportedLimit { get; set; }
+    }
+
+    private readonly Dictionary<int, ProcessAffinityState> _affinitiesByPid = [];
+
+    private readonly HashSet<int> _affinityCaptureFailures = [];
+
+    private readonly HashSet<int> _affinityApplyFailures = [];
 
     private long _unfocusedSince;
 
@@ -115,11 +129,13 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
                 }
                 return;
             }
+            RestoreAffinity();
             ResetApplied();
             return;
         }
         if (_scope != scope)
         {
+            RestoreAffinity();
             _scope = scope;
             ResetApplied();
         }
@@ -199,36 +215,211 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
     private void ApplyCpuLimitForProcesses(AppSettings settings, IReadOnlyList<int> processIds)
     {
         int? limit = RobloxProcessOptimizer.GetCpuLimit(settings.SelectedCpuPriority);
-        if (limit.HasValue)
+        if (!limit.HasValue)
         {
-            IReadOnlyList<int> cpus = CpuTopology.Select(limit.Value);
-            if (_originalAffinity == null && processIds.Count > 0)
+            if (_affinitiesByPid.Count > 0)
             {
-                _originalAffinity = LinuxSoberResources.TryReadAffinity(processIds[0]);
-            }
-            int threads = LinuxSoberResources.ApplyAffinity(processIds, LinuxSoberResources.CreateAffinity(cpus));
-            string applied = string.Join(", ", cpus);
-            if (_appliedCpus != applied)
-            {
-                _appliedCpus = applied;
-                App.Logger.WriteLine(
-                    LogIdent,
-                    "Roblox CPU limit set to "
-                        + cpus.Count
-                        + " logical processors, CPUs "
-                        + applied
-                        + ", across "
-                        + threads
-                        + " Roblox threads"
-                );
+                RestoreAffinity();
+                if (_affinitiesByPid.Count == 0)
+                    App.Logger.WriteLine(LogIdent, "Roblox CPU affinity limits removed and original per-thread masks restored");
             }
             return;
         }
-        if (_appliedCpus != null)
+
+        HashSet<int> activePids = processIds.Where(pid => pid > 0).ToHashSet();
+        foreach (int stalePid in _affinitiesByPid.Keys.Where(pid => !activePids.Contains(pid)).ToArray())
+            RestoreAffinityForProcess(stalePid);
+
+        foreach (int processId in activePids)
         {
-            RestoreAffinity(processIds);
-            _appliedCpus = null;
-            App.Logger.WriteLine(LogIdent, "Roblox CPU limit removed");
+            if (!_affinitiesByPid.TryGetValue(processId, out ProcessAffinityState? state))
+            {
+                Dictionary<int, byte[]>? original = LinuxSoberResources.TryReadThreadAffinities(processId);
+                if (original == null || original.Count == 0)
+                {
+                    if (_affinityCaptureFailures.Add(processId))
+                        App.Logger.WriteLine(
+                            LogIdent,
+                            "CPU affinity limit skipped for process " + processId + " because its original per-thread masks could not be captured safely"
+                        );
+                    continue;
+                }
+
+                state = new ProcessAffinityState();
+                foreach (KeyValuePair<int, byte[]> pair in original)
+                    state.OriginalThreadMasks[pair.Key] = (byte[])pair.Value.Clone();
+                state.DefaultOriginalMask =
+                    original.TryGetValue(processId, out byte[]? leaderMask)
+                        ? (byte[])leaderMask.Clone()
+                        : (byte[])original.OrderBy(pair => pair.Key).First().Value.Clone();
+                _affinitiesByPid[processId] = state;
+                _affinityCaptureFailures.Remove(processId);
+            }
+
+            Dictionary<int, byte[]>? currentThreads = LinuxSoberResources.TryReadThreadAffinities(processId);
+            if (currentThreads == null || currentThreads.Count == 0)
+            {
+                if (_affinityApplyFailures.Add(processId))
+                    App.Logger.WriteLine(LogIdent, "CPU affinity update skipped for process " + processId + " because its current thread masks could not be read");
+                continue;
+            }
+
+            Dictionary<int, byte[]> requestedMasks = [];
+            foreach (KeyValuePair<int, byte[]> current in currentThreads)
+            {
+                if (!state.OriginalThreadMasks.TryGetValue(current.Key, out byte[]? originalMask))
+                {
+                    // New Linux threads inherit their creator's current mask. Use the process's
+                    // captured launch mask as the safe restoration baseline instead of capturing
+                    // a potentially already-limited mask.
+                    originalMask = (byte[])state.DefaultOriginalMask.Clone();
+                    state.OriginalThreadMasks[current.Key] = originalMask;
+                }
+
+                IReadOnlyList<int> allowedCpus = GetAllowedCpus(originalMask);
+                if (allowedCpus.Count == 0)
+                    continue;
+
+                IReadOnlyList<int> selectedCpus = SelectCpus(limit.Value, allowedCpus);
+                byte[] desiredMask = selectedCpus.Count >= allowedCpus.Count
+                    ? originalMask
+                    : LinuxSoberResources.CreateAffinity(selectedCpus);
+
+                if (
+                    state.AppliedThreadMasks.TryGetValue(current.Key, out byte[]? previouslyApplied)
+                        ? previouslyApplied.SequenceEqual(desiredMask)
+                        : desiredMask.SequenceEqual(originalMask)
+                )
+                {
+                    continue;
+                }
+
+                requestedMasks[current.Key] = desiredMask;
+            }
+
+            if (requestedMasks.Count == 0)
+                continue;
+
+            HashSet<int> appliedThreads = LinuxSoberResources.ApplyThreadAffinities(requestedMasks);
+            foreach (int threadId in appliedThreads)
+            {
+                byte[] desiredMask = requestedMasks[threadId];
+                byte[] originalMask = state.OriginalThreadMasks[threadId];
+                if (desiredMask.SequenceEqual(originalMask))
+                    state.AppliedThreadMasks.Remove(threadId);
+                else
+                    state.AppliedThreadMasks[threadId] = desiredMask;
+            }
+
+            if (appliedThreads.Count > 0)
+            {
+                _affinityApplyFailures.Remove(processId);
+                if (state.LastReportedLimit != limit.Value)
+                {
+                    state.LastReportedLimit = limit.Value;
+                    App.Logger.WriteLine(
+                        LogIdent,
+                        "Roblox CPU limit set to "
+                            + limit.Value
+                            + " logical processors within each thread's original allowed CPU mask for process "
+                            + processId
+                            + " ("
+                            + appliedThreads.Count
+                            + " threads updated)"
+                    );
+                }
+            }
+            else if (_affinityApplyFailures.Add(processId))
+            {
+                App.Logger.WriteLine(LogIdent, "CPU affinity could not be applied to process " + processId + "; the optimizer will retry");
+            }
+        }
+    }
+
+    private static IReadOnlyList<int> GetAllowedCpus(byte[] affinityMask)
+    {
+        if (affinityMask.Length == 0)
+            return [];
+
+        return CpuTopology.OnlineCpus
+            .Where(cpu =>
+                cpu >= 0
+                && cpu < affinityMask.Length * 8
+                && (affinityMask[cpu / 8] & (1 << (cpu % 8))) != 0
+            )
+            .Distinct()
+            .Order()
+            .ToArray();
+    }
+
+    private static IReadOnlyList<int> SelectCpus(int count, IReadOnlyList<int> allowedCpus)
+    {
+        if (allowedCpus.Count == 0)
+            return [];
+
+        int[] isolated = CpuTopology.IsolatedCpus.Intersect(allowedCpus).ToArray();
+        return isolated
+            .Concat(allowedCpus.Except(isolated).Reverse())
+            .Take(Math.Clamp(count, 1, allowedCpus.Count))
+            .Order()
+            .ToArray();
+    }
+
+    private void RestoreAffinity()
+    {
+        foreach (int processId in _affinitiesByPid.Keys.ToArray())
+            RestoreAffinityForProcess(processId);
+    }
+
+    private void RestoreAffinityForProcess(int processId)
+    {
+        if (!_affinitiesByPid.TryGetValue(processId, out ProcessAffinityState? state))
+            return;
+
+        Dictionary<int, byte[]>? currentThreads = LinuxSoberResources.TryReadThreadAffinities(processId);
+        if (currentThreads == null || currentThreads.Count == 0)
+        {
+            // The process has exited or its thread list is temporarily unavailable.
+            if (!ProcessScan.IsAlive(processId))
+                _affinitiesByPid.Remove(processId);
+            return;
+        }
+
+        Dictionary<int, byte[]> restoreMasks = [];
+        foreach (KeyValuePair<int, byte[]> current in currentThreads)
+        {
+            if (!state.AppliedThreadMasks.ContainsKey(current.Key))
+                continue;
+
+            byte[] originalMask = state.OriginalThreadMasks.TryGetValue(current.Key, out byte[]? captured)
+                ? captured
+                : state.DefaultOriginalMask;
+            restoreMasks[current.Key] = originalMask;
+        }
+
+        if (restoreMasks.Count == 0)
+        {
+            _affinitiesByPid.Remove(processId);
+            _affinityApplyFailures.Remove(processId);
+            return;
+        }
+
+        HashSet<int> restoredThreads = LinuxSoberResources.ApplyThreadAffinities(restoreMasks);
+        foreach (int threadId in restoredThreads)
+            state.AppliedThreadMasks.Remove(threadId);
+
+        if (state.AppliedThreadMasks.Count == 0)
+        {
+            _affinitiesByPid.Remove(processId);
+            _affinityApplyFailures.Remove(processId);
+            App.Logger.WriteLine(LogIdent, "Restored original CPU affinity for process " + processId);
+        }
+        else if (_affinityApplyFailures.Add(processId))
+        {
+            App.Logger.WriteLine(
+                LogIdent,
+                "Some original thread affinity masks could not be restored for process " + processId + "; restoration will be retried"
+            );
         }
     }
 
@@ -257,22 +448,11 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         App.Logger.WriteLine(LogIdent, "Released " + Math.Max(0, before - after) / 1048576 + " MB from Roblox after it stayed unfocused");
     }
 
-    private void RestoreAffinity(IReadOnlyList<int> processIds)
-    {
-        LinuxSoberResources.ApplyAffinity(processIds, _originalAffinity ?? LinuxSoberResources.CreateAffinity(CpuTopology.OnlineCpus));
-        _originalAffinity = null;
-    }
-
     private void Restore()
     {
         if (!LinuxSoberResources.TryGetScope(out LinuxSoberScope scope) || _scope != scope)
         {
-            if (_appliedCpus != null)
-            {
-                IReadOnlyList<int> directPids = LinuxMocktailRuntimeProvider.GetMocktailProcessIds();
-                if (directPids.Count > 0)
-                    RestoreAffinity(directPids);
-            }
+            RestoreAffinity();
             ResetApplied();
             return;
         }
@@ -293,10 +473,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         {
             App.Logger.WriteLine(LogIdent, "Roblox resource controls could not be restored: " + error);
         }
-        if (_appliedCpus != null)
-        {
-            RestoreAffinity(LinuxSoberResources.GetProcessIds(scope));
-        }
+        RestoreAffinity();
         ResetApplied();
     }
 
@@ -305,8 +482,7 @@ internal sealed class LinuxRobloxResourceOptimizer : IDisposable
         _appliedWeight = null;
         _appliedIoWeight = null;
         _appliedMemoryHigh = null;
-        _appliedCpus = null;
-        _originalAffinity = null;
+        _affinityCaptureFailures.Clear();
         _unfocusedSince = 0;
         _trimmed = false;
         _ioPriorityApplied = false;
