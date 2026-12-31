@@ -310,7 +310,7 @@ internal static partial class WindowsGamingOptimizations
         lock (Gate)
         {
             EnsureWindows();
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            if (enabled && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
                 throw new PlatformNotSupportedException("Optimizations for windowed games require Windows 11 22H2 or later");
 
             State state = LoadState();
@@ -364,8 +364,8 @@ internal static partial class WindowsGamingOptimizations
                 return;
             }
 
-            RegistryValueKind originalKind = Enum.IsDefined(typeof(RegistryValueKind), state.WindowedGameOptimizationOriginalValueKind)
-                ? (RegistryValueKind)state.WindowedGameOptimizationOriginalValueKind
+            RegistryValueKind originalKind = state.WindowedGameOptimizationOriginalValueKind == (int)RegistryValueKind.ExpandString
+                ? RegistryValueKind.ExpandString
                 : RegistryValueKind.String;
             UpdateStringSetting(
                 keyPath,
@@ -418,8 +418,6 @@ internal static partial class WindowsGamingOptimizations
         lock (Gate)
         {
             EnsureWindows();
-            if (!ProcessElevation.IsAdministrator())
-                throw new UnauthorizedAccessException("Changing Hardware-Accelerated GPU Scheduling requires administrator permissions.");
             if (targetMode is < 0 or > 2)
                 throw new ArgumentOutOfRangeException(nameof(targetMode));
 
@@ -431,6 +429,8 @@ internal static partial class WindowsGamingOptimizations
             {
                 if (!state.HagsOverrideActive)
                     return;
+                if (!ProcessElevation.IsAdministrator())
+                    throw new UnauthorizedAccessException("Restoring the original Hardware-Accelerated GPU Scheduling setting requires administrator permissions.");
                 RestoreDword(
                     RegistryHive.LocalMachine,
                     keyPath,
@@ -444,6 +444,11 @@ internal static partial class WindowsGamingOptimizations
                 SaveState(state);
                 return;
             }
+
+            if (!ProcessElevation.IsAdministrator())
+                throw new UnauthorizedAccessException("Changing Hardware-Accelerated GPU Scheduling requires administrator permissions.");
+            if (state.HagsOverrideActive && state.HagsConfiguredMode is not (1 or 2))
+                throw new InvalidDataException("The saved HAGS override mode is invalid and must be restored before it can be changed.");
 
             RegistrySnapshot original = state.HagsOverrideActive
                 ? new RegistrySnapshot(state.HagsOriginalValueExists, state.HagsOriginalValue)
@@ -547,7 +552,7 @@ internal static partial class WindowsGamingOptimizations
     }
 
     private static List<string> GetSettingEntries(string value, string settingName) =>
-        value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        value.Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Where(entry => IsSettingEntry(entry, settingName))
             .ToList();
 
@@ -568,7 +573,7 @@ internal static partial class WindowsGamingOptimizations
     {
         RegistryStringSnapshot current = ReadString(keyPath, valueName);
         List<string> entries = current.Value
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Where(entry => !IsSettingEntry(entry, settingName))
             .ToList();
         entries.AddRange(replacementEntries);
@@ -580,7 +585,7 @@ internal static partial class WindowsGamingOptimizations
         }
 
         RegistryValueKind kind = current.Exists ? current.Kind : originalValueKind;
-        WriteString(keyPath, valueName, string.Join(';', entries), kind);
+        WriteString(keyPath, valueName, string.Join(';', entries) + (entries.Count > 0 ? ";" : ""), kind);
     }
 
     private static void WriteString(string keyPath, string valueName, string value, RegistryValueKind kind)
