@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Voidstrap.Models.Persistable;
 
 namespace Voidstrap.Utility;
@@ -112,11 +113,35 @@ internal static class SelectiveSettingsProfiles
             MaximumProfileBytes
         ));
 
-    public static Profile ReadFile(string path) =>
-        Validate(JsonSerializer.Deserialize<Profile>(
-            JsonFile.ReadText(path, MaximumProfileBytes),
-            JsonOptions.Tolerant
-        ) ?? throw new InvalidDataException("The selective profile is empty."));
+    public static Profile ReadFile(string path)
+    {
+        string raw = JsonFile.ReadText(path, MaximumProfileBytes);
+        using JsonDocument document = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 32 });
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The selective profile must be a JSON object.");
+
+        HashSet<string> rootProperties = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            if (!rootProperties.Add(property.Name)
+                || property.Name is not ("FormatVersion" or "Categories" or "Values"))
+                throw new InvalidDataException("The selective profile contains duplicate or unknown fields.");
+        }
+
+        if (document.RootElement.TryGetProperty("Values", out JsonElement values)
+            && values.ValueKind == JsonValueKind.Object)
+        {
+            HashSet<string> valueNames = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in values.EnumerateObject())
+            {
+                if (!valueNames.Add(property.Name))
+                    throw new InvalidDataException("The selective profile contains duplicate setting names.");
+            }
+        }
+
+        return Validate(JsonSerializer.Deserialize<Profile>(raw, JsonOptions.Tolerant)
+            ?? throw new InvalidDataException("The selective profile is empty."));
+    }
 
     public static string Import(string sourcePath)
     {
@@ -220,7 +245,8 @@ internal static class SelectiveSettingsProfiles
             if (pair.Value.ValueKind is JsonValueKind.Undefined)
                 throw new InvalidDataException("The profile contains an invalid setting value.");
 
-            _ = DeserializeValue(pair.Value, Properties[pair.Key]);
+            object? value = DeserializeValue(pair.Value, Properties[pair.Key]);
+            ValidateSettingValue(pair.Key, value);
         }
 
         return new Profile
@@ -244,6 +270,52 @@ internal static class SelectiveSettingsProfiles
         {
             throw new InvalidDataException("Invalid value for setting: " + property.Name, ex);
         }
+    }
+
+    private static void ValidateSettingValue(string propertyName, object? value)
+    {
+        if (value is null)
+            return;
+
+        if (propertyName is "Theme2" or "WindowBackdrop" or "WindowCornerStyle")
+        {
+            Type enumType = Nullable.GetUnderlyingType(Properties[propertyName].PropertyType) ?? Properties[propertyName].PropertyType;
+            if (!Enum.IsDefined(enumType, value))
+                throw new InvalidDataException("Unsupported enum value for setting: " + propertyName);
+        }
+
+        if (propertyName == "PriorityLimit"
+            && value is string priority
+            && !new[] { "Normal", "Above Normal", "AboveNormal", "Below Normal", "BelowNormal", "High", "Realtime", "Low", "Idle" }
+                .Contains(priority, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Unsupported Roblox priority value.");
+        }
+
+        if (propertyName == "SelectedCpuPriority"
+            && value is string cpuLimit
+            && !cpuLimit.Equals("Automatic", StringComparison.OrdinalIgnoreCase)
+            && (!Regex.IsMatch(cpuLimit, @"^[1-9][0-9]{0,2} Cores?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+                || !int.TryParse(cpuLimit.Split(' ')[0], out int count)
+                || count > 256))
+        {
+            throw new InvalidDataException("Unsupported Roblox CPU affinity value.");
+        }
+
+        if (propertyName == "MaxConcurrentDownloads"
+            && value is int downloads
+            && !new[] { 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32 }.Contains(downloads))
+            throw new InvalidDataException("Unsupported concurrent download count.");
+
+        if (propertyName == "MaxDownloadSegments"
+            && value is int segments
+            && !new[] { 1, 2, 4, 6, 8, 12, 16 }.Contains(segments))
+            throw new InvalidDataException("Unsupported download segment count.");
+
+        if (propertyName == "DownloadBufferKb"
+            && value is int buffer
+            && !new[] { 64, 128, 256, 512, 1024, 2048, 4096, 8192 }.Contains(buffer))
+            throw new InvalidDataException("Unsupported download buffer size.");
     }
 
     private static string[] NormalizeCategories(IEnumerable<string> categories)
