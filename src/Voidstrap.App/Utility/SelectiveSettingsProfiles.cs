@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Voidstrap.Models.Persistable;
 
 namespace Voidstrap.Utility;
@@ -95,23 +94,19 @@ internal static class SelectiveSettingsProfiles
             values.Add(propertyName, JsonSerializer.SerializeToElement(value, property.PropertyType, JsonOptions.Compact));
         }
 
-        Profile profile = new()
+        Profile profile = Validate(new Profile
         {
             FormatVersion = CurrentFormatVersion,
             Categories = categories,
             Values = values,
-        };
+        });
 
         Directory.CreateDirectory(DirectoryPath);
         JsonFile.SerializeAtomic(SettingsProfiles.GetPath(DirectoryPath, name), profile, JsonOptions.Indented);
     }
 
     public static Profile Read(string name) =>
-        Validate(JsonFile.Deserialize<Profile>(
-            SettingsProfiles.GetPath(DirectoryPath, name),
-            JsonOptions.Tolerant,
-            MaximumProfileBytes
-        ));
+        ReadFile(SettingsProfiles.GetPath(DirectoryPath, name));
 
     public static Profile ReadFile(string path)
     {
@@ -284,37 +279,22 @@ internal static class SelectiveSettingsProfiles
                 throw new InvalidDataException("Unsupported enum value for setting: " + propertyName);
         }
 
-        if (propertyName == "PriorityLimit"
-            && value is string priority
-            && !new[] { "Normal", "Above Normal", "AboveNormal", "Below Normal", "BelowNormal", "High", "Realtime", "Low", "Idle" }
-                .Contains(priority, StringComparer.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException("Unsupported Roblox priority value.");
-        }
-
-        if (propertyName == "SelectedCpuPriority"
-            && value is string cpuLimit
-            && !cpuLimit.Equals("Automatic", StringComparison.OrdinalIgnoreCase)
-            && (!Regex.IsMatch(cpuLimit, @"^[1-9][0-9]{0,2} Cores?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                || !int.TryParse(cpuLimit.Split(' ')[0], out int count)
-                || count > 256))
-        {
-            throw new InvalidDataException("Unsupported Roblox CPU affinity value.");
-        }
+        if (value is string text && (text.Length > 64 || text.Any(char.IsControl)))
+            throw new InvalidDataException("Invalid text value for setting: " + propertyName);
 
         if (propertyName == "MaxConcurrentDownloads"
             && value is int downloads
-            && !new[] { 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32 }.Contains(downloads))
+            && (downloads < 1 || downloads > 128))
             throw new InvalidDataException("Unsupported concurrent download count.");
 
         if (propertyName == "MaxDownloadSegments"
             && value is int segments
-            && !new[] { 1, 2, 4, 6, 8, 12, 16 }.Contains(segments))
+            && (segments < 1 || segments > 64))
             throw new InvalidDataException("Unsupported download segment count.");
 
         if (propertyName == "DownloadBufferKb"
             && value is int buffer
-            && !new[] { 64, 128, 256, 512, 1024, 2048, 4096, 8192 }.Contains(buffer))
+            && (buffer < 1 || buffer > 65536))
             throw new InvalidDataException("Unsupported download buffer size.");
     }
 
