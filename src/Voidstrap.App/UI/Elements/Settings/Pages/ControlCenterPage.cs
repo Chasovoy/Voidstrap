@@ -331,7 +331,7 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
                     : "System-wide option for compatible GPUs and drivers: some GPU scheduling work is offloaded to a dedicated GPU scheduling processor. Results depend on the GPU and driver and performance can regress. Administrator approval and a Windows restart are required. The configured value does not prove that the GPU supports HAGS.",
                 () => WindowsGamingOptimizations.HagsSelection,
                 [
-                    new TextChoice("Default", _russian ? "Windows по умолчанию (восстановить исходное)" : "Windows default (restore original)"),
+                    new TextChoice("Default", _russian ? "Исходное значение Windows (без переопределения)" : "Original Windows setting (no override)"),
                     new TextChoice("Enabled", _russian ? "Включено" : "Enabled"),
                     new TextChoice("Disabled", _russian ? "Выключено" : "Disabled"),
                 ],
