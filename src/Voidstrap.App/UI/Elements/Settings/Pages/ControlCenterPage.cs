@@ -5,6 +5,7 @@ using System.Windows.Media;
 using Voidstrap.Advisor;
 using Voidstrap.UI.Elements.Controls;
 using Voidstrap.UI.Elements.Settings;
+using Voidstrap.Utility;
 
 namespace Voidstrap.UI.Elements.Settings.Pages;
 
