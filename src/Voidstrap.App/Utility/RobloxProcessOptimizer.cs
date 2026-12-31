@@ -565,7 +565,10 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             return null;
         }
-        return Math.Min(limit, Platform.UsesLinuxHost ? Voidstrap.Core.CpuTopology.AffinityCpus.Count : ProcessorCount);
+        int availableProcessors = Platform.UsesLinuxHost
+            ? Voidstrap.Core.CpuTopology.AffinityCpus.Count
+            : ProcessorCount;
+        return availableProcessors > 0 ? Math.Min(limit, availableProcessors) : null;
     }
 
     private static bool IsAutomaticCpuLimit(string? selection)
