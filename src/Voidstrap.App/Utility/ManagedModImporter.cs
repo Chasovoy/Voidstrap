@@ -60,12 +60,16 @@ internal static class ManagedModImporter
 
     private static string? FindModRoot(string folder, int depth)
     {
+        if (!Directory.Exists(folder) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+            return null;
         if (RootFolders.Any(root => Directory.Exists(Path.Combine(folder, root))))
             return folder;
         if (depth >= MaxSearchDepth)
             return null;
         foreach (string child in Directory.GetDirectories(folder))
         {
+            if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                continue;
             string? found = FindModRoot(child, depth + 1);
             if (found != null)
                 return found;
