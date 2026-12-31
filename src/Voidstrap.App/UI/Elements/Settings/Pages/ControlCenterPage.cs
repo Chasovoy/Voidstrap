@@ -350,14 +350,28 @@ public sealed class ControlCenterPage : Wpf.Ui.Controls.UiPage
 
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
             {
-                AddWindowsSystemToggle(
+                AddWindowsSystemChoice(
                     content,
                     _russian ? "Оптимизация оконных игр" : "Optimizations for windowed games",
                     _russian
-                        ? "Для совместимых игр DirectX 10/11 в оконном или безрамочном режиме включает современную Flip Model вместо старого способа вывода кадров. Может уменьшить задержку отображения; в эксклюзивном полноэкранном режиме обычно не влияет. После переключения перезапустите Roblox."
-                        : "For compatible DirectX 10/11 games in windowed or borderless mode, enables the newer Flip Model presentation path instead of the legacy blt model. It can reduce frame latency; it generally does not affect exclusive fullscreen. Restart Roblox after changing it.",
-                    () => WindowsGamingOptimizations.IsWindowedGameOptimizationOverrideActive,
-                    WindowsGamingOptimizations.SetWindowedGameOptimizations
+                        ? "Для совместимых игр DirectX 10/11 в оконном или безрамочном режиме переключает путь вывода кадров между современным Flip Model и прежним blt-путём. Flip Model может уменьшить задержку кадра, но эффект зависит от игры и драйвера. Выберите исходное значение Windows, включение или отключение. Auto HDR может автоматически включать эту функцию. После изменения перезапустите Roblox."
+                        : "For compatible DirectX 10/11 games in windowed or borderless mode, selects the newer Flip Model or the legacy blt presentation path. Flip Model may reduce frame latency, but results depend on the game and driver. Choose the original Windows value, force on, or force off. Auto HDR may automatically enable this feature. Restart Roblox after changing it.",
+                    () => WindowsGamingOptimizations.WindowedGameOptimizationSelection,
+                    [
+                        new TextChoice("Default", _russian ? "Исходное значение Windows (без переопределения)" : "Original Windows setting (no override)"),
+                        new TextChoice("Enabled", _russian ? "Включено" : "Enabled"),
+                        new TextChoice("Disabled", _russian ? "Выключено" : "Disabled"),
+                    ],
+                    value =>
+                    {
+                        WindowsGamingOptimizations.SetWindowedGameOptimizations(value switch
+                        {
+                            "Enabled" => 1,
+                            "Disabled" => 2,
+                            _ => 0
+                        });
+                        return Task.CompletedTask;
+                    }
                 );
             }
         }
