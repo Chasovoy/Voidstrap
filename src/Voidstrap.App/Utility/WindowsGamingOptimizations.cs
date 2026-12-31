@@ -145,6 +145,27 @@ internal static partial class WindowsGamingOptimizations
             throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
     }
 
+    public static async Task RestoreAllAsync()
+    {
+        EnsureWindows();
+        List<Exception> failures = [];
+        TryRestore(() => SetGameModeOverride(false), failures);
+        TryRestore(() => SetBackgroundRecordingDisabled(false), failures);
+        TryRestore(() => SetHighPerformancePowerPlan(false), failures);
+        TryRestore(() => SetWindowedGameOptimizations(0), failures);
+        try
+        {
+            await SetHagsModeAsync("default").ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            failures.Add(exception);
+        }
+
+        if (failures.Count > 0)
+            throw new AggregateException("One or more Windows gaming settings could not be restored. Keep the Voidstrap data folder until they are restored.", failures);
+    }
+
     private static void TryRestore(Action restore, List<Exception> failures)
     {
         try
@@ -425,6 +446,15 @@ internal static partial class WindowsGamingOptimizations
             "enabled" => 2,
             _ => throw new ArgumentOutOfRangeException(nameof(mode), "HAGS mode must be Default, Disabled, or Enabled.")
         };
+
+        if (targetMode == 0)
+        {
+            lock (Gate)
+            {
+                if (!LoadState().HagsOverrideActive)
+                    return;
+            }
+        }
 
         if (!ProcessElevation.IsAdministrator())
         {
