@@ -18,12 +18,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, for example extended-1
+        description: New or existing release tag, for example extended-4
         required: true
-        default: extended-1
         type: string
       prerelease:
-        description: Mark the release as a pre-release
+        description: Mark as a pre-release (set false for a stable release)
         required: true
         default: true
         type: boolean
@@ -199,6 +198,15 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) {
             throw "GitHub CLI could not create or update the release."
+          }
+
+          $releaseApiPath = "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          $actualPreRelease = (& gh api $releaseApiPath --jq ".prerelease").Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "GitHub could not verify the release status."
+          }
+          if ($actualPreRelease -ne $env:PRE_RELEASE) {
+            throw "The published release status ($actualPreRelease) does not match the requested pre-release setting ($env:PRE_RELEASE)."
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name != 'workflow_dispatch'
