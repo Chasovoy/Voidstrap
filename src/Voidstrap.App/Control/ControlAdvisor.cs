@@ -686,14 +686,60 @@ public static class ControlAdvisor
         }
     }
 
+    private const uint FlagFindingGraphicsApi = 1 << 0;
+    private const uint FlagFindingGraySky = 1 << 1;
+    private const uint FlagFindingTexturesLow = 1 << 2;
+    private const uint FlagFindingPile = 1 << 3;
+    private const uint FlagFindingMany = 1 << 4;
+
     private static void CollectFlagFindings(
         IReadOnlyDictionary<string, string?> flags,
         bool russian,
         List<ControlFinding> findings
     )
     {
+        uint result = NativeControlFlagAnalyzer.TryAnalyze(flags, out uint nativeResult)
+            ? nativeResult
+            : AnalyzeFlagsManaged(flags);
+
+        AddFlagFindings(flags, russian, result, findings);
+    }
+
+    // Compatibility implementation for platforms/builds without the native library.
+    private static uint AnalyzeFlagsManaged(IReadOnlyDictionary<string, string?> flags)
+    {
+        uint result = 0;
         int forcedApis = GraphicsApis.Count(name => IsOn(flags, name));
         if (forcedApis > 1)
+            result |= FlagFindingGraphicsApi;
+        if (IsOn(flags, "FFlagDebugSkyGray"))
+            result |= FlagFindingGraySky;
+
+        if (
+            IsOn(flags, "DFFlagTextureQualityOverrideEnabled")
+            && Int(Flag(flags, "DFIntTextureQualityOverride"), -1) is >= 0 and <= 1
+        )
+        {
+            result |= FlagFindingTexturesLow;
+        }
+
+        if (flags.Count > 250)
+            result |= FlagFindingPile;
+        else if (flags.Count > 80)
+            result |= FlagFindingMany;
+
+        return result;
+    }
+
+    // Rule evaluation is native; localized wording and report construction stay here.
+    private static void AddFlagFindings(
+        IReadOnlyDictionary<string, string?> flags,
+        bool russian,
+        uint result,
+        List<ControlFinding> findings
+    )
+    {
+        if ((result & FlagFindingGraphicsApi) != 0)
         {
             findings.Add(
                 Finding(
@@ -711,7 +757,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (IsOn(flags, "FFlagDebugSkyGray"))
+        if ((result & FlagFindingGraySky) != 0)
         {
             findings.Add(
                 Finding(
@@ -729,29 +775,27 @@ public static class ControlAdvisor
             );
         }
 
-        if (IsOn(flags, "DFFlagTextureQualityOverrideEnabled"))
+        if ((result & FlagFindingTexturesLow) != 0)
         {
             int level = Int(Flag(flags, "DFIntTextureQualityOverride"), -1);
-            if (level is >= 0 and <= 1)
-            {
-                findings.Add(
-                    Finding(
-                        "textures-low",
-                        ControlLevel.Tip,
-                        "Performance",
-                        russian,
-                        "Текстуры принудительно очень низкие",
-                        "Textures are forced very low",
-                        "Override качества текстур равен " + level.ToString(CultureInfo.InvariantCulture) + ".",
-                        "The texture quality override is " + level.ToString(CultureInfo.InvariantCulture) + ".",
-                        "Поднимите уровень, если мир мыльный не специально.",
-                        "Raise it if the blurry world was not intentional."
-                    )
-                );
-            }
+            findings.Add(
+                Finding(
+                    "textures-low",
+                    ControlLevel.Tip,
+                    "Performance",
+                    russian,
+                    "Текстуры принудительно очень низкие",
+                    "Textures are forced very low",
+                    "Override качества текстур равен " + level.ToString(CultureInfo.InvariantCulture) + ".",
+                    "The texture quality override is " + level.ToString(CultureInfo.InvariantCulture) + ".",
+                    "Поднимите уровень, если мир мыльный не специально.",
+                    "Raise it if the blurry world was not intentional."
+                )
+            );
         }
 
-        if (flags.Count > 250)
+        int flagCount = flags.Count;
+        if ((result & FlagFindingPile) != 0)
         {
             findings.Add(
                 Finding(
@@ -759,8 +803,8 @@ public static class ControlAdvisor
                     ControlLevel.Caution,
                     "Stability",
                     russian,
-                    "Очень много FastFlags: " + flags.Count.ToString(CultureInfo.InvariantCulture),
-                    "A very large FastFlag set: " + flags.Count.ToString(CultureInfo.InvariantCulture),
+                    "Очень много FastFlags: " + flagCount.ToString(CultureInfo.InvariantCulture),
+                    "A very large FastFlag set: " + flagCount.ToString(CultureInfo.InvariantCulture),
                     "Чем больше чужих флагов, тем труднее понять, какой из них ломает запуск.",
                     "The more unrelated flags you keep, the harder it is to see which one breaks launch.",
                     "Оставьте флаги, которые сами включали в редакторе, и уберите пачки из случайных списков.",
@@ -768,7 +812,7 @@ public static class ControlAdvisor
                 )
             );
         }
-        else if (flags.Count > 80)
+        else if ((result & FlagFindingMany) != 0)
         {
             findings.Add(
                 Finding(
@@ -776,8 +820,8 @@ public static class ControlAdvisor
                     ControlLevel.Info,
                     "Stability",
                     russian,
-                    "FastFlags уже много: " + flags.Count.ToString(CultureInfo.InvariantCulture),
-                    "There are already " + flags.Count.ToString(CultureInfo.InvariantCulture) + " FastFlags",
+                    "FastFlags уже много: " + flagCount.ToString(CultureInfo.InvariantCulture),
+                    "There are already " + flagCount.ToString(CultureInfo.InvariantCulture) + " FastFlags",
                     "Имеет смысл помнить, откуда взялась каждая группа.",
                     "It is worth knowing where each group came from.",
                     "Перед новым списком экспортируйте текущие флаги командой cli flags export.",
