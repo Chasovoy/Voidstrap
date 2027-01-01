@@ -114,6 +114,16 @@ The desktop integration uses a small C# `LibraryImport` adapter. It validates th
 
 **Acceptance gate:** all six Rust outputs must match the current C# maps exactly; ABI invalid-input and buffer-release tests must pass; Windows, Linux, and macOS build integration must not break; and a missing native library must leave the existing managed path functional.
 
+### Second vertical-slice pilot — FastFlag rule evaluation (in progress)
+
+The second slice moves only the deterministic FastFlag checks from the Control Center advisor into the existing `native/voidcontrol` library. The Rust function accepts a small blittable snapshot containing the three graphics API switches, gray-sky switch, texture override state/level, and total flag count. It returns a bit mask for the five existing findings.
+
+The managed layer remains responsible for case-insensitive FastFlag lookup, string-to-number conversion, localized descriptions, report sorting, scoring, and the compatibility rule evaluator when the native symbol is unavailable. The thresholds and semantics are preserved: multiple forced graphics APIs; debug gray sky; texture override levels 0–1; more than 80 flags; and more than 250 flags, with the latter taking precedence.
+
+Rust unit tests cover each rule and the 80/81 and 250/251 boundaries. The native ABI uses fixed-layout integer fields and has no heap allocation or third-party parsing dependency.
+
+**Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remain managed. This slice is separate from the first preset-catalog migration and must pass Windows/Linux native tests plus the full desktop validation before merge.
+
 ### Stage 3 — move platform services one at a time
 
 Move OS-specific operations behind the existing platform abstraction boundaries. Candidate areas include process inspection, CPU affinity, process priority, file-system cleanup, registry/power/game-mode operations on Windows, and resource controls on Linux.
