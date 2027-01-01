@@ -785,6 +785,12 @@ mod tests {
     fn numeric_snapshot_has_the_expected_c_layout() {
         assert_eq!(std::mem::size_of::<NumericSettingsSnapshot>(), 40);
         assert_eq!(std::mem::align_of::<NumericSettingsSnapshot>(), 8);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, processor_count), 0);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, cpu_limit), 4);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, cpu_limit_is_numeric), 8);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, max_concurrent_downloads), 12);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, max_download_segments), 16);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, download_buffer_kb), 20);
         assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, custom_font_scale), 24);
         assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, frame_generation_mode_index), 32);
         assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, motion_blur_strength_index), 36);
