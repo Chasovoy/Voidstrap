@@ -543,9 +543,12 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
 
         int pointerBits = IntPtr.Size * 8;
-        if (Platform.IsWindows && ProcessorCount > pointerBits)
+        if (ProcessorCount > pointerBits)
         {
-            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because this system uses Windows processor groups");
+            App.Logger.WriteLine(
+                "RobloxProcessOptimizer",
+                "CPU limit skipped because this process affinity mask cannot represent all logical processors on this system"
+            );
             return;
         }
 
