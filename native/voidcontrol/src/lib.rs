@@ -443,6 +443,10 @@ fn safe_fix_for_finding(finding_id: u8) -> Option<SafeFixEntry> {
 /// Evaluates the allowlisted, non-destructive Safe Fix mapping.
 /// The input order is significant and is preserved in the output.
 fn analyze_safe_fixes(finding_ids: &[u8], output: &mut [u8]) -> usize {
+    // Make the pure evaluator deterministic even when called directly by tests.
+    // The FFI layer separately clears its caller-owned buffer before validation.
+    output.fill(0);
+
     let mut seen_settings: u8 = 0;
     let mut count = 0;
 
