@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** phased migration underway. The first Control Center preset slice is merged into `main`; the second FastFlag-rule slice is under validation on a separate branch and is not yet included in a release.
+**Status:** phased migration underway. The preset catalog and FastFlag-rule slices are merged into `main`; the boolean settings-rule slice is under validation on a separate branch and is not yet included in a release.
 
 ## Executive conclusion
 
@@ -123,6 +123,12 @@ The managed layer remains responsible for case-insensitive FastFlag lookup, stri
 Rust unit tests cover each rule and the 80/81 and 250/251 boundaries. The native ABI uses fixed-layout integer fields and has no heap allocation or third-party parsing dependency.
 
 **Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remain managed. This slice is separate from the first preset-catalog migration and must pass Windows/Linux native tests plus the full desktop validation before merge.
+
+### Third vertical-slice pilot — boolean launcher-setting rules (in progress)
+
+The third slice moves eleven deterministic boolean settings checks into `native/voidcontrol`: launcher bypass, disabled FastFlag manager, disabled update checks, disabled crash reporting, software rendering, color simulation, analytics, log export, custom Roblox channel, forced reinstall, and both notification channels disabled.
+
+The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks are intentionally not included in this slice.
 
 ### Stage 3 — move platform services one at a time
 
