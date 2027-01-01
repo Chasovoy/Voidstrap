@@ -114,9 +114,9 @@ pub extern "C" fn voidprocess_trim_working_set(process_handle: usize) -> u32 {
 
 
 const PRIORITY_IDLE: u32 = 0x0000_0040;
-const PRIORITY_BELOW_NORMAL: u32 = 0x0000_0400;
+const PRIORITY_BELOW_NORMAL: u32 = 0x0000_4000;
 const PRIORITY_NORMAL: u32 = 0x0000_0020;
-const PRIORITY_ABOVE_NORMAL: u32 = 0x0000_0800;
+const PRIORITY_ABOVE_NORMAL: u32 = 0x0000_8000;
 const PRIORITY_HIGH: u32 = 0x0000_0080;
 const PRIORITY_REALTIME: u32 = 0x0000_0100;
 
@@ -250,8 +250,23 @@ mod tests {
     }
 
     #[test]
+    fn accepts_the_exact_dotnet_process_priority_class_values() {
+        for priority in [
+            PRIORITY_NORMAL,
+            PRIORITY_IDLE,
+            PRIORITY_HIGH,
+            PRIORITY_REALTIME,
+            PRIORITY_BELOW_NORMAL,
+            PRIORITY_ABOVE_NORMAL,
+        ] {
+            assert!(is_supported_priority_class(priority));
+        }
+    }
+
+    #[test]
     fn rejects_unsupported_priority_class_values_before_calling_windows() {
-        for priority in [0, 1, 0x200, u32::MAX] {
+        // 0x400 and 0x800 are deliberately not the .NET BelowNormal/AboveNormal values.
+        for priority in [0, 1, 0x200, 0x400, 0x800, u32::MAX] {
             assert_eq!(
                 voidprocess_set_priority_class(usize::MAX, priority),
                 ERROR_INVALID_PARAMETER
