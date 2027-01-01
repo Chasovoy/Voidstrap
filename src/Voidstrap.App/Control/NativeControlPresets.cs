@@ -96,7 +96,8 @@ internal static partial class NativeControlPresets
             if (
                 status != StatusOk
                 || output == IntPtr.Zero
-                || outputLength is 0 or > MaximumJsonBytes
+                || outputLength == 0
+                || outputLength > (nuint)MaximumJsonBytes
             )
             {
                 return false;
