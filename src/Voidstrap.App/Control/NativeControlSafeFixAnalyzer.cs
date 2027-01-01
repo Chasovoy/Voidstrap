@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace Voidstrap.Advisor;
 
@@ -80,7 +79,7 @@ internal static unsafe partial class NativeControlSafeFixAnalyzer
                     null,
                     0,
                     output,
-                    OutputCapacity,
+                    (nuint)OutputCapacity,
                     out outputCount
                 );
             }
@@ -92,7 +91,7 @@ internal static unsafe partial class NativeControlSafeFixAnalyzer
                         inputPointer,
                         (nuint)input.Length,
                         output,
-                        OutputCapacity,
+                        (nuint)OutputCapacity,
                         out outputCount
                     );
                 }
