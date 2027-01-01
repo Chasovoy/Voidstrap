@@ -228,10 +228,13 @@ pub unsafe extern "C" fn voidcontrol_analyze_flags(
     input: *const FlagSnapshot,
     output: *mut u32,
 ) -> i32 {
-    if input.is_null() || output.is_null() {
+    if output.is_null() {
         return STATUS_INVALID;
     }
     *output = 0;
+    if input.is_null() {
+        return STATUS_INVALID;
+    }
 
     match catch_unwind(AssertUnwindSafe(|| analyze_flags(&*input))) {
         Ok(findings) => {
@@ -411,9 +414,15 @@ mod tests {
         output = u32::MAX;
         let status = unsafe { voidcontrol_analyze_flags(std::ptr::null(), &mut output) };
         assert_eq!(status, STATUS_INVALID);
-        assert_eq!(output, u32::MAX);
+        assert_eq!(output, 0);
 
         let status = unsafe { voidcontrol_analyze_flags(&input, std::ptr::null_mut()) };
         assert_eq!(status, STATUS_INVALID);
+    }
+
+    #[test]
+    fn flag_snapshot_has_a_stable_c_layout() {
+        assert_eq!(std::mem::size_of::<FlagSnapshot>(), 16);
+        assert_eq!(std::mem::align_of::<FlagSnapshot>(), 4);
     }
 }
