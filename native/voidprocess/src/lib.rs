@@ -391,7 +391,7 @@ mod tests {
         const FOUR_GB: u64 = 4 * 1024 * 1024 * 1024;
         assert_eq!(calculate_working_set_floor(32 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), 64 * 1024 * 1024);
         assert_eq!(calculate_working_set_floor(128 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), 128 * 1024 * 1024);
-        assert_eq!(calculate_working_set_floor(512 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), FOUR_GB as usize / 4);
+        assert_eq!(calculate_working_set_floor(2 * 1024 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), FOUR_GB as usize / 4);
     }
 
     #[test]
