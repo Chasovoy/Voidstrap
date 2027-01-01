@@ -11,6 +11,8 @@ namespace Voidstrap.Advisor;
 /// </summary>
 internal static unsafe partial class NativeControlSafeFixAnalyzer
 {
+    // These byte values are ABI identifiers; keep them synchronized with
+    // safe_fix_for_finding() in native/voidcontrol/src/lib.rs.
     private const byte FindingBypassLauncher = 1;
     private const byte FindingPriorityRealtimeLegacy = 2;
     private const byte FindingPriorityHigh = 3;
