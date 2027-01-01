@@ -124,6 +124,12 @@ Rust unit tests cover each rule and the 80/81 and 250/251 boundaries. The native
 
 **Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remain managed. This slice is separate from the first preset-catalog migration and must pass Windows/Linux native tests plus the full desktop validation before merge.
 
+### Third vertical-slice pilot — boolean launcher-setting rules (in progress)
+
+The third slice moves eleven deterministic boolean settings checks into `native/voidcontrol`: launcher bypass, disabled FastFlag manager, disabled update checks, disabled crash reporting, software rendering, color simulation, analytics, log export, custom Roblox channel, forced reinstall, and both notification channels disabled.
+
+The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks are intentionally not included in this slice.
+
 ### Stage 3 — move platform services one at a time
 
 Move OS-specific operations behind the existing platform abstraction boundaries. Candidate areas include process inspection, CPU affinity, process priority, file-system cleanup, registry/power/game-mode operations on Windows, and resource controls on Linux.
