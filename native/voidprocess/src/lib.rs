@@ -250,6 +250,19 @@ mod tests {
     }
 
     #[test]
+    fn initializes_affinity_outputs_before_rejecting_a_null_handle() {
+        let mut process_mask = usize::MAX;
+        let mut system_mask = usize::MAX;
+
+        assert_eq!(
+            voidprocess_get_affinity_mask(0, &mut process_mask, &mut system_mask),
+            ERROR_INVALID_HANDLE
+        );
+        assert_eq!(process_mask, 0);
+        assert_eq!(system_mask, 0);
+    }
+
+    #[test]
     fn accepts_the_exact_dotnet_process_priority_class_values() {
         for priority in [
             PRIORITY_NORMAL,
