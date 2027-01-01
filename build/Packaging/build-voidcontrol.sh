@@ -2,14 +2,10 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-RID="$1"
-OUTPUT="$2"
-TARGET_DIR="$3"
-if [ -z "$RID" ] || [ -z "$OUTPUT" ]; then
-  echo "voidcontrol: runtime identifier and output path are required" >&2
-  exit 2
-fi
-if [ -z "$TARGET_DIR" ]; then TARGET_DIR="$ROOT/native/voidcontrol/target"; fi
+RID="${1:?A runtime identifier is required}"
+OUTPUT="${2:?An output library is required}"
+TARGET_DIR="${3:-$ROOT/native/voidcontrol/target}"
+rm -f "$OUTPUT"
 NATIVE_TARGET_ROOT="$(printenv VOIDSTRAP_NATIVE_TARGET_ROOT 2>/dev/null || true)"
 if [ -n "$NATIVE_TARGET_ROOT" ]; then TARGET_DIR="$NATIVE_TARGET_ROOT/voidcontrol"; fi
 GLIBC_FLOOR="$(printenv VOIDSTRAP_VOIDCONTROL_GLIBC 2>/dev/null || true)"
