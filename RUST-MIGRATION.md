@@ -145,7 +145,7 @@ The C# adapter passes a borrowed process handle and receives a Win32 status code
 
 **Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
 
-### Stage 3 — move platform services one at a time
+### Stage 3 — move Windows platform services
 
 Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
 
