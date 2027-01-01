@@ -164,16 +164,18 @@ The managed adapter sends compact finding IDs in report order. Rust returns a ca
 
 **Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
 
-### Initial Windows platform-service slice — process memory controls (in progress)
+### Initial Windows platform-service slice — Roblox process controls (in progress)
 
-The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves two existing Win32 calls out of the C# Roblox process optimizer:
+The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves four existing Win32 process-control operations out of the C# Roblox process optimizer:
 
 - `SetProcessInformation(ProcessMemoryPriority)` for the existing low/normal memory-priority values (2 and 5).
 - `Psapi!EmptyWorkingSet` for the existing one-time working-set trim while Roblox is minimized and unfocused.
+- `SetPriorityClass` for the existing scheduling priority selection.
+- `GetProcessAffinityMask` and `SetProcessAffinityMask` for the existing CPU-affinity read, apply, and restore path.
 
-The C# adapter passes a borrowed process handle and receives a Win32 status code. Rust never closes the handle or retains process state. If the native library, ABI version, or export is unavailable, the original managed Win32 call remains as a compatibility fallback. A genuine Windows API error is returned to the caller rather than hidden by retrying the same operation through another layer.
+The C# adapter passes a borrowed process handle and receives a Win32 status code. Rust never closes the handle or retains process state. The managed layer still decides the priority class, computes the affinity mask, checks the Windows processor-group boundary, verifies the applied priority, and retains the original affinity for restoration. If the native library, ABI version, or export is unavailable, the original managed operation remains as a compatibility fallback. A genuine Windows API error is returned to the caller rather than hidden by retrying the same operation through another layer.
 
-**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, CPU affinity, priority class, priority boost, and restoration behavior remain in C#. This slice does not change when or how often either memory operation runs; it only changes the native implementation boundary.
+**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, priority-boost behavior, and original-affinity capture/restoration lifecycle remain in C#. The CPU-affinity mask calculation and processor-group safety check remain managed. This slice changes only the low-level Win32 calls; it does not change when or how often the operations run.
 
 **Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
 
