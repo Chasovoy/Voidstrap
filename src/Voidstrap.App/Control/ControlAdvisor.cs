@@ -268,6 +268,34 @@ public static class ControlAdvisor
         return text.ToString();
     }
 
+    private const uint SettingFindingBypass = 1 << 0;
+    private const uint SettingFindingFlagsDisabled = 1 << 1;
+    private const uint SettingFindingUpdatesOff = 1 << 2;
+    private const uint SettingFindingCrashOff = 1 << 3;
+    private const uint SettingFindingSoftwareUi = 1 << 4;
+    private const uint SettingFindingColorSimulation = 1 << 5;
+    private const uint SettingFindingAnalytics = 1 << 6;
+    private const uint SettingFindingLogsOff = 1 << 7;
+    private const uint SettingFindingChannel = 1 << 8;
+    private const uint SettingFindingReinstall = 1 << 9;
+    private const uint SettingFindingSilent = 1 << 10;
+    private static uint AnalyzeSettingsManaged(IReadOnlyDictionary<string, string?> settings)
+    {
+        uint result = 0;
+        if ((result & SettingFindingBypass) != 0) result |= SettingFindingBypass;
+        if ((result & SettingFindingFlagsDisabled) != 0) result |= SettingFindingFlagsDisabled;
+        if ((result & SettingFindingUpdatesOff) != 0) result |= SettingFindingUpdatesOff;
+        if ((result & SettingFindingCrashOff) != 0) result |= SettingFindingCrashOff;
+        if ((result & SettingFindingSoftwareUi) != 0) result |= SettingFindingSoftwareUi;
+        if ((result & SettingFindingColorSimulation) != 0) result |= SettingFindingColorSimulation;
+        if ((result & SettingFindingAnalytics) != 0) result |= SettingFindingAnalytics;
+        if ((result & SettingFindingLogsOff) != 0) result |= SettingFindingLogsOff;
+        if ((result & SettingFindingChannel) != 0) result |= SettingFindingChannel;
+        if ((result & SettingFindingReinstall) != 0) result |= SettingFindingReinstall;
+        if (!Bool(Get(settings, "NotificationWindowShow"), true) && !Bool(Get(settings, "NotifyUpdates"), true)) result |= SettingFindingSilent;
+        return result;
+    }
+
     private static void CollectSettingFindings(
         IReadOnlyDictionary<string, string?> settings,
         int cpus,
@@ -275,6 +303,10 @@ public static class ControlAdvisor
         List<ControlFinding> findings
     )
     {
+        uint result = NativeControlSettingAnalyzer.TryAnalyze(settings, out uint nativeResult)
+            ? nativeResult
+            : AnalyzeSettingsManaged(settings);
+
         if (Bool(Get(settings, "LaunchWithoutVoidstrap"), false))
         {
             findings.Add(
@@ -664,10 +696,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (
-            !Bool(Get(settings, "NotificationWindowShow"), true)
-            && !Bool(Get(settings, "NotifyUpdates"), true)
-        )
+        if ((result & SettingFindingSilent) != 0)
         {
             findings.Add(
                 Finding(
