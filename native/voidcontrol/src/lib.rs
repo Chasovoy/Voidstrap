@@ -501,7 +501,7 @@ pub unsafe extern "C" fn voidcontrol_analyze_safe_fixes(
         } else {
             std::slice::from_raw_parts(finding_ids, finding_count)
         };
-        let output = std::slice::from_raw_parts_mut(output, output_capacity);
+        let output = std::slice::from_raw_parts_mut(output, SAFE_FIX_OUTPUT_BYTES);
         output[..SAFE_FIX_OUTPUT_BYTES].fill(0);
         analyze_safe_fixes(input, &mut output[..SAFE_FIX_OUTPUT_BYTES])
     }));
