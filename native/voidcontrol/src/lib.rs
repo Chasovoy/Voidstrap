@@ -167,6 +167,84 @@ pub unsafe extern "C" fn voidcontrol_free(buffer: *mut u8, length: usize) {
     }
 }
 
+
+
+/// A normalized snapshot of the FastFlag inputs used by the Control Center rules.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FlagSnapshot {
+    pub prefer_d3d11: u8,
+    pub prefer_vulkan: u8,
+    pub prefer_opengl: u8,
+    pub debug_gray_sky: u8,
+    pub texture_override_enabled: u8,
+    pub texture_quality: i32,
+    pub flag_count: u32,
+}
+
+fn analyze_flags(snapshot: &FlagSnapshot) -> u32 {
+    const GRAPHICS_API: u32 = 1 << 0;
+    const GRAY_SKY: u32 = 1 << 1;
+    const TEXTURES_LOW: u32 = 1 << 2;
+    const FLAG_PILE: u32 = 1 << 3;
+    const FLAG_MANY: u32 = 1 << 4;
+
+    let forced_apis = [
+        snapshot.prefer_d3d11,
+        snapshot.prefer_vulkan,
+        snapshot.prefer_opengl,
+    ]
+    .iter()
+    .filter(|&&enabled| enabled != 0)
+    .count();
+
+    let mut findings = 0;
+    if forced_apis > 1 {
+        findings |= GRAPHICS_API;
+    }
+    if snapshot.debug_gray_sky != 0 {
+        findings |= GRAY_SKY;
+    }
+    if snapshot.texture_override_enabled != 0 && (0..=1).contains(&snapshot.texture_quality) {
+        findings |= TEXTURES_LOW;
+    }
+    if snapshot.flag_count > 250 {
+        findings |= FLAG_PILE;
+    } else if snapshot.flag_count > 80 {
+        findings |= FLAG_MANY;
+    }
+    findings
+}
+
+/// Evaluates the deterministic FastFlag rules used by the Control Center.
+///
+/// The input is a blittable snapshot; localized text and display formatting
+/// remain in the managed application.
+///
+/// # Safety
+/// input and output must be valid pointers to readable/writable values.
+#[no_mangle]
+pub unsafe extern "C" fn voidcontrol_analyze_flags(
+    input: *const FlagSnapshot,
+    output: *mut u32,
+) -> i32 {
+    if input.is_null() || output.is_null() {
+        return STATUS_INVALID;
+    }
+    *output = 0;
+
+    match catch_unwind(AssertUnwindSafe(|| analyze_flags(&*input))) {
+        Ok(findings) => {
+            *output = findings;
+            STATUS_OK
+        }
+        Err(_) => {
+            *output = 0;
+            STATUS_PANIC
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +340,80 @@ mod tests {
         let json = unsafe { std::slice::from_raw_parts(output, length) };
         assert_eq!(std::str::from_utf8(json).unwrap(), preset_json("quiet").unwrap());
         unsafe { voidcontrol_free(output, length) };
+    }
+
+
+    fn default_snapshot() -> FlagSnapshot {
+        FlagSnapshot {
+            prefer_d3d11: 0,
+            prefer_vulkan: 0,
+            prefer_opengl: 0,
+            debug_gray_sky: 0,
+            texture_override_enabled: 0,
+            texture_quality: -1,
+            flag_count: 0,
+        }
+    }
+
+    #[test]
+    fn flag_analysis_requires_multiple_forced_graphics_apis() {
+        let mut input = default_snapshot();
+        input.prefer_d3d11 = 1;
+        assert_eq!(analyze_flags(&input), 0);
+        input.prefer_vulkan = 1;
+        assert_eq!(analyze_flags(&input), 1 << 0);
+        input.prefer_opengl = 1;
+        assert_eq!(analyze_flags(&input), 1 << 0);
+    }
+
+    #[test]
+    fn flag_analysis_reports_debug_sky_and_only_very_low_texture_levels() {
+        let mut input = default_snapshot();
+        input.debug_gray_sky = 1;
+        assert_eq!(analyze_flags(&input), 1 << 1);
+
+        input.debug_gray_sky = 0;
+        input.texture_override_enabled = 1;
+        for level in [0, 1] {
+            input.texture_quality = level;
+            assert_eq!(analyze_flags(&input), 1 << 2);
+        }
+        for level in [-1, 2, 3, 100] {
+            input.texture_quality = level;
+            assert_eq!(analyze_flags(&input), 0);
+        }
+        input.texture_override_enabled = 0;
+        input.texture_quality = 0;
+        assert_eq!(analyze_flags(&input), 0);
+    }
+
+    #[test]
+    fn flag_analysis_preserves_count_threshold_boundaries() {
+        let mut input = default_snapshot();
+        for count in [0, 80, 81, 250] {
+            input.flag_count = count;
+            assert_eq!(analyze_flags(&input), if count > 80 { 1 << 4 } else { 0 });
+        }
+        for count in [251, 252, u32::MAX] {
+            input.flag_count = count;
+            assert_eq!(analyze_flags(&input), 1 << 3);
+        }
+    }
+
+    #[test]
+    fn flag_analysis_c_abi_rejects_null_pointers_and_initializes_output() {
+        let input = default_snapshot();
+        let mut output = u32::MAX;
+        let status = unsafe { voidcontrol_analyze_flags(&input, &mut output) };
+        assert_eq!(status, STATUS_OK);
+        assert_eq!(output, 0);
+
+        output = u32::MAX;
+        let status = unsafe { voidcontrol_analyze_flags(std::ptr::null(), &mut output) };
+        assert_eq!(status, STATUS_INVALID);
+        assert_eq!(output, u32::MAX);
+
+        let status = unsafe { voidcontrol_analyze_flags(&input, std::ptr::null_mut()) };
+        assert_eq!(status, STATUS_INVALID);
     }
 }
