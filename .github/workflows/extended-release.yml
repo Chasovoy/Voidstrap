@@ -129,6 +129,9 @@ jobs:
             if ($names -notcontains "Voidstrap.exe") {
               throw "The release archive does not contain Voidstrap.exe."
             }
+            if ($names -notcontains "README-RELEASE.txt") {
+              throw "The release archive is missing README-RELEASE.txt."
+            }
             foreach ($name in $legalFiles) {
               if ($names -notcontains $name) {
                 throw "The release archive is missing $name."
@@ -141,7 +144,16 @@ jobs:
 
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           $checksum = Join-Path $PWD "Voidstrap-Windows-x64.zip.sha256"
-          Set-Content -LiteralPath $checksum -Value "$hash  Voidstrap-Windows-x64.zip" -Encoding ascii -NoNewline
+          $checksumLine = "$hash  Voidstrap-Windows-x64.zip"
+          Set-Content -LiteralPath $checksum -Value $checksumLine -Encoding ascii -NoNewline
+          $checksumReadBack = Get-Content -LiteralPath $checksum -Raw
+          if ($checksumReadBack -cne $checksumLine) {
+            throw "The SHA-256 sidecar does not contain the expected checksum."
+          }
+          $verifiedHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($verifiedHash -cne $hash) {
+            throw "The release archive checksum changed during package verification."
+          }
           "sha256=$hash" >> $env:GITHUB_OUTPUT
           "archive_size=$((Get-Item -LiteralPath $zip).Length)" >> $env:GITHUB_OUTPUT
 
@@ -172,50 +184,66 @@ jobs:
           SHA-256: $env:RELEASE_SHA256
           "@
 
-          & gh release view $env:RELEASE_TAG --json tagName 2>$null | Out-Null
-          $existingExitCode = $LASTEXITCODE
-          if ($existingExitCode -eq 0) {
-            # Resolve the actual Git tag ref before replacing any published assets.
-            # target_commitish on the release record is only the original tag-creation hint;
-            # it does not prove that the tag ref still resolves to this build's commit.
-            $tagRefPath = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG"
+          function Get-ResolvedReleaseTagCommit([string]$tagName) {
+            $tagRefPath = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tagName"
             $tagObjectOutput = & gh api $tagRefPath --jq '(.object.type + " " + .object.sha)'
             if ($LASTEXITCODE -ne 0) {
-              throw "GitHub could not resolve the existing tag ref."
+              throw "GitHub could not resolve tag '$tagName'."
             }
 
             $tagObject = ([string]$tagObjectOutput).Trim() -split '\s+', 2
-            $tagResolved = $false
             for ($depth = 0; $depth -lt 8; $depth++) {
               if ($tagObject.Count -ne 2 -or [string]::IsNullOrWhiteSpace($tagObject[1])) {
-                throw "GitHub returned an invalid object while resolving tag '$env:RELEASE_TAG'."
+                throw "GitHub returned an invalid object while resolving tag '$tagName'."
               }
 
               if ($tagObject[0] -eq "commit") {
-                $tagResolved = $true
-                break
+                return $tagObject[1].ToLowerInvariant()
               }
 
               if ($tagObject[0] -ne "tag") {
-                throw "Tag '$env:RELEASE_TAG' resolves to an unsupported Git object type '$($tagObject[0])'."
+                throw "Tag '$tagName' resolves to unsupported Git object type '$($tagObject[0])'."
               }
 
               $annotatedTagPath = "repos/$env:GITHUB_REPOSITORY/git/tags/$($tagObject[1])"
               $nestedObjectOutput = & gh api $annotatedTagPath --jq '(.object.type + " " + .object.sha)'
               if ($LASTEXITCODE -ne 0) {
-                throw "GitHub could not dereference annotated tag '$env:RELEASE_TAG'."
+                throw "GitHub could not dereference annotated tag '$tagName'."
               }
               $tagObject = ([string]$nestedObjectOutput).Trim() -split '\s+', 2
             }
 
-            if (-not $tagResolved) {
-              throw "Tag '$env:RELEASE_TAG' contains too many nested annotated tags or does not resolve to a commit."
-            }
+            throw "Tag '$tagName' contains too many nested annotated tags or does not resolve to a commit."
+          }
 
-            $actualTagCommit = $tagObject[1].ToLowerInvariant()
+          # matching-refs returns prefix matches too, so require the exact tag ref.
+          # It also lets us distinguish a missing tag from an API/network failure.
+          $matchingRefsPath = "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:RELEASE_TAG"
+          $matchingRefsOutput = & gh api $matchingRefsPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "GitHub could not inspect tag references."
+          }
+          $matchingRefs = @($matchingRefsOutput | ConvertFrom-Json)
+          $expectedTagRef = "refs/tags/$env:RELEASE_TAG"
+          $exactTagRefs = @($matchingRefs | Where-Object { $_.ref -ceq $expectedTagRef })
+          if ($exactTagRefs.Count -gt 1) {
+            throw "GitHub returned duplicate exact references for tag '$env:RELEASE_TAG'."
+          }
+
+          $existingTagCommit = $null
+          if ($exactTagRefs.Count -eq 1) {
+            $existingTagCommit = Get-ResolvedReleaseTagCommit $env:RELEASE_TAG
             $expectedCommit = $env:RELEASE_TARGET_SHA.ToLowerInvariant()
-            if ($actualTagCommit -ne $expectedCommit) {
-              throw "Refusing to replace release assets: tag '$env:RELEASE_TAG' resolves to '$actualTagCommit', but this build was made from '$expectedCommit'. Create a new tag for this build."
+            if ($existingTagCommit -ne $expectedCommit) {
+              throw "Refusing to publish assets: tag '$env:RELEASE_TAG' resolves to '$existingTagCommit', but this build was made from '$expectedCommit'. Create a new tag for this build."
+            }
+          }
+
+          & gh release view $env:RELEASE_TAG --json tagName 2>$null | Out-Null
+          $existingExitCode = $LASTEXITCODE
+          if ($existingExitCode -eq 0) {
+            if ($null -eq $existingTagCommit) {
+              throw "A GitHub Release exists for '$env:RELEASE_TAG', but its Git tag reference could not be found."
             }
 
             & gh release upload $env:RELEASE_TAG "Voidstrap-Windows-x64.zip" "Voidstrap-Windows-x64.zip.sha256" --clobber
@@ -233,7 +261,7 @@ jobs:
               throw "GitHub could not update the existing release metadata."
             }
           }
-          else {
+          elseif ($existingExitCode -eq 1) {
             $ghArgs = @(
               "release", "create", $env:RELEASE_TAG,
               "--target", $env:RELEASE_TARGET_SHA,
@@ -246,9 +274,29 @@ jobs:
               $ghArgs += "--prerelease"
             }
             & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub CLI could not create the release."
+            }
           }
+          else {
+            throw "GitHub could not determine whether release '$env:RELEASE_TAG' already exists."
+          }
+
+          # Verify the actual tag again after creation or update, before reporting success.
+          $publishedTagCommit = Get-ResolvedReleaseTagCommit $env:RELEASE_TAG
+          $expectedCommit = $env:RELEASE_TARGET_SHA.ToLowerInvariant()
+          if ($publishedTagCommit -ne $expectedCommit) {
+            throw "The published tag '$env:RELEASE_TAG' resolves to '$publishedTagCommit' instead of '$expectedCommit'."
+          }
+
+          $releaseAssetNames = @(& gh release view $env:RELEASE_TAG --json assets --jq '.assets[].name')
           if ($LASTEXITCODE -ne 0) {
-            throw "GitHub CLI could not create or update the release."
+            throw "GitHub could not verify the published release assets."
+          }
+          foreach ($requiredAsset in @("Voidstrap-Windows-x64.zip", "Voidstrap-Windows-x64.zip.sha256")) {
+            if ($releaseAssetNames -cnotcontains $requiredAsset) {
+              throw "The published release is missing required asset '$requiredAsset'."
+            }
           }
 
           $releaseApiPath = "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
