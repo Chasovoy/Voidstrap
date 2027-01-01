@@ -21,7 +21,7 @@ This inventory is based on the baseline commit above. File counts are approximat
 - The repository tree contains roughly 1,460 C# source files, 180 XAML files, and 100 Rust source files.
 - The solution has 13 C# project files. The main application is \`src/Voidstrap.App\`; shared and platform layers include \`Voidstrap.Core\`, \`Voidstrap.Platform.Abstractions\`, \`Voidstrap.Platform.Windows\`, \`Voidstrap.Platform.Linux\`, \`Voidstrap.Platform.MacOS\`, and the desktop projects.
 - The Windows application project targets .NET and uses WPF and Windows Forms. The cross-platform desktop project uses \`LibreWPF.Sdk\` and custom build logic to support non-Windows targets.
-- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidcontrol\` (new pilot, pending merge), \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
+- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidcontrol\` (Rust-native Control Center preset catalog and FastFlag rule evaluator), \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
 - There is also a Rust project under \`src/VirtualDisplay\` and a separate Android Rust workspace under \`android/rust\`, with its own core/helper crates and vendored PPMd implementation.
 
 Several native boundaries are already in active use:
