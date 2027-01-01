@@ -35,6 +35,51 @@ internal static partial class NativeProcessMemory
     [LibraryImport("voidprocess", EntryPoint = "voidprocess_set_affinity_mask")]
     private static partial uint SetAffinityMaskNative(nint processHandle, ulong processAffinityMask);
 
+
+    [LibraryImport("voidprocess", EntryPoint = "voidprocess_configure_working_set")]
+    private static partial uint ConfigureWorkingSetNative(
+        uint processId,
+        uint mode,
+        ulong limitBytes,
+        ulong minimumFloorBytes,
+        out uint stage,
+        out uint disposition
+    );
+
+
+    internal static int? ConfigureWorkingSet(
+        uint processId,
+        uint mode,
+        ulong limitBytes,
+        ulong minimumFloorBytes,
+        out uint stage,
+        out uint disposition
+    )
+    {
+        stage = 0;
+        disposition = 0;
+        if (!IsAvailable())
+            return null;
+
+        try
+        {
+            return unchecked((int)ConfigureWorkingSetNative(
+                processId,
+                mode,
+                limitBytes,
+                minimumFloorBytes,
+                out stage,
+                out disposition
+            ));
+        }
+        catch (Exception exception) when (IsNativeUnavailable(exception))
+        {
+            stage = 0;
+            disposition = 0;
+            return null;
+        }
+    }
+
     internal static int? SetMemoryPriority(nint processHandle, uint memoryPriority)
     {
         if (!IsAvailable())

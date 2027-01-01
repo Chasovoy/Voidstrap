@@ -53,6 +53,12 @@ internal static partial class RobloxMemoryLimit
     private const uint ProcessSetQuota = 0x0100;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const int AccessDenied = 5;
+    private const uint NativeWorkingSetModeRemoveLimit = 0;
+    private const uint NativeWorkingSetModeApplyLimit = 1;
+    private const uint NativeWorkingSetStageOpenProcess = 1;
+    private const uint NativeWorkingSetStageSet = 3;
+    private const uint NativeWorkingSetDispositionRemoved = 1;
+    private const uint NativeWorkingSetDispositionApplied = 2;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> Hardened = new();
 
@@ -126,6 +132,67 @@ internal static partial class RobloxMemoryLimit
             return true;
         if (Hardened.ContainsKey(process.Id))
             return false;
+
+        uint nativeProcessId = (uint)process.Id;
+        int? nativeStatus;
+        uint nativeStage;
+        uint nativeDisposition;
+        try
+        {
+            ulong nativeLimitBytes = limitMb is int nativeMb
+                ? (ulong)Clamp(nativeMb) * 1048576UL
+                : 0;
+            nativeStatus = NativeProcessMemory.ConfigureWorkingSet(
+                nativeProcessId,
+                limitMb.HasValue ? NativeWorkingSetModeApplyLimit : NativeWorkingSetModeRemoveLimit,
+                nativeLimitBytes,
+                MinimumWorkingSetBytes,
+                out nativeStage,
+                out nativeDisposition
+            );
+        }
+        catch (Exception ex)
+        {
+            App.Logger.WriteLine("RobloxMemoryLimit", "The Roblox memory limit could not be changed: " + ex.Message);
+            return false;
+        }
+
+        if (nativeStatus is int nativeError)
+        {
+            if (nativeError == 0)
+            {
+                if (nativeDisposition == NativeWorkingSetDispositionRemoved)
+                    App.Logger.WriteLine("RobloxMemoryLimit", "Removed the Roblox memory limit");
+                else if (nativeDisposition == NativeWorkingSetDispositionApplied && limitMb is int appliedMb)
+                    App.Logger.WriteLine(
+                        "RobloxMemoryLimit",
+                        "Roblox can now use at most " + Format(Clamp(appliedMb)) + " of RAM, anything above that is paged out instead of crashing the game"
+                    );
+                return true;
+            }
+
+            if (nativeStage == NativeWorkingSetStageOpenProcess)
+            {
+                if (nativeError == AccessDenied && Hardened.TryAdd(process.Id, 0))
+                    App.Logger.WriteLine(
+                        "RobloxMemoryLimit",
+                        "Roblox process " + process.Id + " does not allow a quota handle, the memory limit stays off for this session"
+                    );
+                else if (nativeError != AccessDenied)
+                    App.Logger.WriteLine("RobloxMemoryLimit", "The Roblox memory limit could not be changed, error " + nativeError);
+            }
+            else if (nativeStage == NativeWorkingSetStageSet)
+            {
+                string operation = limitMb.HasValue ? "applied" : "removed";
+                App.Logger.WriteLine(
+                    "RobloxMemoryLimit",
+                    "The Roblox memory limit could not be " + operation + ", error " + nativeError
+                );
+            }
+
+            return false;
+        }
+
         IntPtr handle = OpenProcess(ProcessSetQuota | ProcessQueryLimitedInformation, false, (uint)process.Id);
         if (handle == IntPtr.Zero)
         {

@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** five Control Center Rust slices (preset catalog, FastFlag diagnostics, boolean settings, numeric settings, and Safe Fix evaluation) are merged into `main`. The first Windows process-memory Rust slice is under review in [PR #36](https://github.com/Chasovoy/Voidstrap/pull/36). Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+**Status:** five Control Center Rust slices (preset catalog, FastFlag diagnostics, boolean settings, numeric settings, and ordered Safe Fix evaluation) are merged into `main`. The first Windows process-control slice was merged in [PR #36](https://github.com/Chasovoy/Voidstrap/pull/36); the next slice moves Roblox working-set quota APIs into Rust and is under review. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
 
 > **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
@@ -164,7 +164,7 @@ The managed adapter sends compact finding IDs in report order. Rust returns a ca
 
 **Acceptance gate — passed:** PR #33 passed Windows x64 native tests, C# compilation, and both Windows publish checks before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
 
-### Initial Windows platform-service slice — Roblox process controls (in progress)
+### Initial Windows platform-service slice — Roblox process controls (merged into main)
 
 The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves four existing Win32 process-control operations out of the C# Roblox process optimizer:
 
@@ -175,9 +175,25 @@ The first system-service slice introduces the Windows-only `native/voidprocess` 
 
 The C# adapter passes a borrowed process handle and receives a Win32 status code. Rust never closes the handle or retains process state. The managed layer still decides the priority class, computes the affinity mask, checks the Windows processor-group boundary, verifies the applied priority, and retains the original affinity for restoration. If the native library, ABI version, or export is unavailable, the original managed operation remains as a compatibility fallback. A genuine Windows API error is returned to the caller rather than hidden by retrying the same operation through another layer.
 
-**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, priority-boost behavior, and original-affinity capture/restoration lifecycle remain in C#. The CPU-affinity mask calculation and processor-group safety check remain managed. This slice changes only the low-level Win32 calls; it does not change when or how often the operations run.
+**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit policy and calculations, priority-boost behavior, and original-affinity capture/restoration lifecycle remain in C#. The CPU-affinity mask calculation and processor-group safety check remain managed. This slice changes only the low-level Win32 calls; it does not change when or how often the operations run.
 
-**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
+**Acceptance gate — passed:** PR #36 passed Windows x64 Rust tests, C# compilation, and both Windows publish checks before merge. Linux, macOS, and Android implementations are not part of this crate or its validation.
+
+
+
+### Second Windows platform-service slice — Roblox working-set limits (in progress)
+
+This slice moves the process-handle lifecycle and working-set quota APIs used by RobloxMemoryLimit.Apply into native/voidprocess:
+
+- OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION).
+- GetProcessWorkingSetSizeEx and SetProcessWorkingSetSizeEx.
+- CloseHandle, with the handle owned and released entirely inside Rust.
+
+The native call performs the query and optional update while holding one process handle, avoiding a query/set race caused by opening separate handles. It reports the failing operation stage separately from the Win32 error so C# can preserve the existing special handling for ERROR_ACCESS_DENIED during OpenProcess. The current C# clamping, 64 MiB minimum-floor rule, one-quarter-of-cap upper bound, logging, Hardened session state, and non-Windows system-memory handling remain managed.
+
+The C# Win32 implementation remains as a compatibility fallback when the native library/export is unavailable. The new FFI does not pass a process HANDLE across the language boundary.
+
+**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. The native tests cover quota flags, floor calculation, invalid modes/inputs, and output-pointer validation.
 
 ### Stage 3 — move Windows platform services
 
