@@ -81,6 +81,8 @@ public partial class Watcher : IDisposable
 
     private TasxOptimizer? _tasxOptimizer;
 
+    private bool _runtimeTasxEnabled;
+
     private Voidstrap.Utility.MacTasxOptimizer? _macTasxOptimizer;
 
     private Voidstrap.Utility.MacVirtualDisplaySession? _virtualDisplay;
@@ -436,7 +438,15 @@ public partial class Watcher : IDisposable
         {
             return;
         }
+        bool tasxEnabled = App.Settings.Prop.TasxOptimization;
+        if (tasxEnabled && !_runtimeTasxEnabled)
+        {
+            // Return any settings owned by the regular optimizer before TASX captures its baseline.
+            _runtimeOptimizer?.Dispose();
+            _runtimeOptimizer = null;
+        }
         UpdateTasxOptimizer();
+        _runtimeTasxEnabled = tasxEnabled;
         if (!RobloxProcessOptimizer.ShouldRun(App.Settings.Prop))
         {
             _runtimeOptimizer?.Dispose();
@@ -1511,6 +1521,9 @@ public partial class Watcher : IDisposable
             _macTasxOptimizer = null;
         }
         catch { }
+        if (_watcherData != null)
+            RobloxProcessOptimizer.ForgetLaunchProfile(_watcherData.ProcessId);
+        _runtimeTasxEnabled = false;
         try
         {
             _linuxResourceOptimizer?.Dispose();
