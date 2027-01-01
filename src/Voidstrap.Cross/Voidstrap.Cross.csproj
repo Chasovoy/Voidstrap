@@ -283,6 +283,37 @@
 		</ItemGroup>
 	</Target>
 
+	<PropertyGroup Condition="'$(VoidstrapElfRid)' == 'true' Or $(RuntimeIdentifier.StartsWith('osx'))">
+		<VoidControlFileName Condition="'$(VoidstrapElfRid)' == 'true'">libvoidcontrol.so</VoidControlFileName>
+		<VoidControlFileName Condition="$(RuntimeIdentifier.StartsWith('osx'))">libvoidcontrol.dylib</VoidControlFileName>
+		<VoidControlLibrary>$(BaseIntermediateOutputPath)voidcontrol/$(RuntimeIdentifier)/$(VoidControlFileName)</VoidControlLibrary>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<VoidControlSources Include="$(MSBuildProjectDirectory)/../../native/voidcontrol/src/**/*.rs" />
+	</ItemGroup>
+
+	<Target Name="BuildVoidControl" BeforeTargets="AssignTargetPaths" Condition="('$(VoidControlLibrary)' != '' And '$(DesignTimeBuild)' != 'true' And !$([MSBuild]::IsOSPlatform('Windows'))) And '$(VoidstrapFreeBSDNativeDirectory)' == ''" Inputs="$(MSBuildProjectDirectory)/../../native/voidcontrol/Cargo.toml;$(MSBuildProjectDirectory)/../../native/voidcontrol/Cargo.lock;@(VoidControlSources);$(MSBuildProjectDirectory)/../../build/Packaging/build-voidcontrol.sh" Outputs="$(VoidControlLibrary)">
+		<Exec Command="bash &quot;$(MSBuildProjectDirectory)/../../build/Packaging/build-voidcontrol.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(VoidControlLibrary)&quot; &quot;$(BaseIntermediateOutputPath)voidcontrol/target&quot;" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" />
+	</Target>
+
+	<PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux')) And $([MSBuild]::IsOSPlatform('Windows'))">
+		<_VoidControlLibraryWin>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(VoidControlLibrary)'))))</_VoidControlLibraryWin>
+		<_VoidControlTargetWin>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)voidcontrol/target'))))</_VoidControlTargetWin>
+		<_VoidControlLibraryWsl>/mnt/$(_VoidControlLibraryWin.Substring(0, 1).ToLowerInvariant())$(_VoidControlLibraryWin.Substring(2).Replace('%5C', '/'))</_VoidControlLibraryWsl>
+		<_VoidControlTargetWsl>/mnt/$(_VoidControlTargetWin.Substring(0, 1).ToLowerInvariant())$(_VoidControlTargetWin.Substring(2).Replace('%5C', '/'))</_VoidControlTargetWsl>
+	</PropertyGroup>
+
+	<Target Name="BuildVoidControlThroughWsl" BeforeTargets="AssignTargetPaths" Condition="$(RuntimeIdentifier.StartsWith('linux')) And '$(DesignTimeBuild)' != 'true' And $([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(MSBuildProjectDirectory)/../../native/voidcontrol/Cargo.toml;$(MSBuildProjectDirectory)/../../native/voidcontrol/Cargo.lock;@(VoidControlSources);$(MSBuildProjectDirectory)/../../build/Packaging/build-voidcontrol.sh" Outputs="$(VoidControlLibrary)">
+		<Exec Command="wsl.exe -d $(VoidstrapWslDistro) -e bash &quot;$(_VoidImageRootWsl)build/Packaging/build-voidcontrol.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(_VoidControlLibraryWsl)&quot; &quot;$(_VoidControlTargetWsl)&quot;" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" />
+	</Target>
+
+	<Target Name="IncludeVoidControl" DependsOnTargets="BuildVoidControl;BuildVoidControlThroughWsl" BeforeTargets="AssignTargetPaths" Condition="'$(VoidControlLibrary)' != ''">
+		<ItemGroup>
+			<None Condition="Exists('$(VoidControlLibrary)')" Include="$(VoidControlLibrary)" Link="$(VoidControlFileName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		</ItemGroup>
+	</Target>
+
 	<ItemGroup Condition="'$(VoidstrapElfRid)' == 'true'">
 		<None Include="$(MSBuildProjectDirectory)\..\..\external\LibreWPF\GLFW-LICENSE.txt" Condition="Exists('$(LinuxGlfwLibrary)')">
 			<Link>GLFW-LICENSE.txt</Link>
