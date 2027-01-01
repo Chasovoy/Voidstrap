@@ -123,11 +123,14 @@ pub unsafe extern "C" fn voidcontrol_get_preset(
     output: *mut *mut u8,
     output_length: *mut usize,
 ) -> i32 {
-    if id.is_null() || output.is_null() || output_length.is_null() {
+    if output.is_null() || output_length.is_null() {
         return STATUS_INVALID;
     }
     *output = std::ptr::null_mut();
     *output_length = 0;
+    if id.is_null() {
+        return STATUS_INVALID;
+    }
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         let id = std::str::from_utf8(std::slice::from_raw_parts(id, id_length))
@@ -232,6 +235,18 @@ mod tests {
         let mut length = 99usize;
         let status = unsafe { voidcontrol_get_preset(id.as_ptr(), id.len(), &mut output, &mut length) };
         assert_eq!(status, STATUS_UNKNOWN_PRESET);
+        assert!(output.is_null());
+        assert_eq!(length, 0);
+    }
+
+    #[test]
+    fn null_identifier_resets_outputs_before_returning_invalid() {
+        let mut output = 1usize as *mut u8;
+        let mut length = 99usize;
+        let status = unsafe {
+            voidcontrol_get_preset(std::ptr::null(), 0, &mut output, &mut length)
+        };
+        assert_eq!(status, STATUS_INVALID);
         assert!(output.is_null());
         assert_eq!(length, 0);
     }
