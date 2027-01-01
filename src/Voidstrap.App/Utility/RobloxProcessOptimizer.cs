@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -113,6 +114,10 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         uint priority = low ? MemoryPriorityLow : MemoryPriorityNormal;
         try
         {
+            int? nativeStatus = NativeProcessMemory.SetMemoryPriority(process.Handle, priority);
+            if (nativeStatus.HasValue)
+                return nativeStatus.Value == 0;
+
             return SetProcessMemoryPriority(process.Handle, ProcessMemoryPriorityClass, ref priority, sizeof(uint));
         }
         catch
@@ -311,11 +316,20 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
         try
         {
-            if (EmptyWorkingSet(process.Handle))
+            int? nativeStatus = NativeProcessMemory.TrimWorkingSet(process.Handle);
+            if (nativeStatus.HasValue)
             {
-                process.Refresh();
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Trimmed minimized Roblox working set to " + process.WorkingSet64 / 1048576 + " MB");
+                if (nativeStatus.Value != 0)
+                    throw new Win32Exception(nativeStatus.Value);
             }
+            else if (!EmptyWorkingSet(process.Handle))
+            {
+                int error = Marshal.GetLastPInvokeError();
+                throw new Win32Exception(error == 0 ? 31 : error);
+            }
+
+            process.Refresh();
+            App.Logger.WriteLine("RobloxProcessOptimizer", "Trimmed minimized Roblox working set to " + process.WorkingSet64 / 1048576 + " MB");
         }
         catch (Exception ex)
         {
