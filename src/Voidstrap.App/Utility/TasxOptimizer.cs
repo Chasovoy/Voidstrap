@@ -23,11 +23,11 @@ internal sealed partial class TasxOptimizer : IDisposable
 
     private const int ProcessPowerThrottling = 4;
 
-    private const int AccessDenied = 5;
-
     private const uint PowerThrottlingCurrentVersion = 1;
 
     private const uint ExecutionSpeed = 0x1;
+
+    private const uint MemoryPriorityLow = 2;
 
     private readonly Dictionary<int, Instance> _instances = new Dictionary<int, Instance>();
 
@@ -49,6 +49,16 @@ internal sealed partial class TasxOptimizer : IDisposable
         public Process Process { get; }
 
         public ProcessPriorityClass OriginalPriority { get; set; } = ProcessPriorityClass.Normal;
+
+        public uint? OriginalMemoryPriority { get; set; }
+
+        public PowerThrottlingState? OriginalPowerThrottling { get; set; }
+
+        public bool PriorityChanged { get; set; }
+
+        public bool MemoryPriorityChanged { get; set; }
+
+        public bool PowerThrottlingChanged { get; set; }
 
         public bool? Focused { get; set; }
 
@@ -82,6 +92,15 @@ internal sealed partial class TasxOptimizer : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetProcessInformation", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessPowerThrottling(
+        IntPtr hProcess,
+        int informationClass,
+        ref PowerThrottlingState information,
+        uint size
+    );
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -185,29 +204,47 @@ internal sealed partial class TasxOptimizer : IDisposable
         Instance instance = new Instance(process);
         try
         {
+            process.Refresh();
             instance.OriginalPriority = process.PriorityClass;
         }
         catch (Exception ex)
         {
-            instance.Hardened = IsAccessDenied(ex);
-            if (!instance.Hardened)
-            {
-                App.Logger.WriteLine(LogIdent, "Could not read the original state of process " + process.Id + ": " + ex.Message);
-            }
+            // Without the original priority, do not change this process: it could not be restored safely.
+            instance.Hardened = true;
+            App.Logger.WriteLine(
+                LogIdent,
+                "Could not capture the original priority of process " + process.Id + "; process tuning was skipped: " + ex.Message
+            );
         }
+
+        if (!instance.Hardened)
+        {
+            if (RobloxProcessOptimizer.TryGetMemoryPriority(process, out uint memoryPriority))
+                instance.OriginalMemoryPriority = memoryPriority;
+            else
+                App.Logger.WriteLine(
+                    LogIdent,
+                    "Could not capture the original memory priority of process " + process.Id + "; memory-priority tuning was skipped"
+                );
+
+            if (TryGetPowerThrottling(process, out PowerThrottlingState powerThrottling))
+                instance.OriginalPowerThrottling = powerThrottling;
+            else
+                App.Logger.WriteLine(
+                    LogIdent,
+                    "Could not capture the original power-throttling state of process " + process.Id + "; power-throttling tuning was skipped"
+                );
+        }
+
         _instances[process.Id] = instance;
         App.Logger.WriteLine(
             LogIdent,
             instance.Hardened
-                ? "Roblox process " + process.Id + " is protected and does not accept tuning, watching it without changes"
+                ? "Roblox process " + process.Id + " could not be safely tuned because its original priority could not be captured"
                 : "Now managing Roblox process " + process.Id
         );
     }
 
-    private static bool IsAccessDenied(Exception ex)
-    {
-        return ex is System.ComponentModel.Win32Exception win32 && win32.NativeErrorCode == AccessDenied;
-    }
 
     private void ApplyFocusState(bool refreshPriority)
     {
@@ -245,15 +282,16 @@ internal sealed partial class TasxOptimizer : IDisposable
             }
             if (alive && refreshPriority && !instance.Hardened)
             {
-                bool denied = false;
                 ProcessPriorityClass priority = RobloxProcessOptimizer.ResolveRuntimePriority(App.Settings.Prop, focused);
-                string? error = SetPriority(instance.Process, priority, ref denied);
+                string? error = SetPriority(instance.Process, priority);
                 if (error != null && error != instance.PriorityError)
                     App.Logger.WriteLine(LogIdent, error);
                 instance.PriorityError = error;
                 if (error == null)
+                {
                     instance.AppliedPriority = priority;
-                instance.Hardened |= denied;
+                    instance.PriorityChanged = priority != instance.OriginalPriority;
+                }
             }
             if (alive && MinimizedMemoryTrimming && instance.WasEverFocused)
             {
@@ -271,46 +309,50 @@ internal sealed partial class TasxOptimizer : IDisposable
     {
         Process process = instance.Process;
         if (instance.Hardened)
-        {
             return true;
-        }
+
         List<string> errors = new List<string>(3);
-        bool denied = false;
         ProcessPriorityClass priority = RobloxProcessOptimizer.ResolveRuntimePriority(App.Settings.Prop, focused);
-        string? priorityError = SetPriority(process, priority, ref denied);
+        string? priorityError = SetPriority(process, priority);
         AddError(errors, priorityError);
         instance.PriorityError = priorityError;
         if (priorityError == null)
+        {
             instance.AppliedPriority = priority;
-        AddError(errors, SetFullSpeed(process, keep: true, ref denied));
-        if (!RobloxProcessOptimizer.SetMemoryPriority(process, low: !focused))
-        {
-            errors.Add("Memory priority change failed for process " + process.Id);
+            instance.PriorityChanged = priority != instance.OriginalPriority;
         }
+
+        if (instance.OriginalPowerThrottling is PowerThrottlingState originalPower)
+        {
+            PowerThrottlingState desiredPower = CreateFullSpeedState();
+            string? powerError = SetPowerThrottling(process, desiredPower);
+            AddError(errors, powerError);
+            if (powerError == null)
+                instance.PowerThrottlingChanged = !SamePowerThrottlingState(originalPower, desiredPower);
+        }
+
+        if (instance.OriginalMemoryPriority is uint originalMemoryPriority)
+        {
+            uint desiredMemoryPriority = focused ? originalMemoryPriority : MemoryPriorityLow;
+            if (RobloxProcessOptimizer.SetMemoryPriority(process, desiredMemoryPriority))
+                instance.MemoryPriorityChanged = desiredMemoryPriority != originalMemoryPriority;
+            else
+                errors.Add("Memory priority change failed for process " + process.Id);
+        }
+
         if (errors.Count > 0 && IsExiting(process))
-        {
             return false;
-        }
-        if (denied)
-        {
-            instance.Hardened = true;
-            App.Logger.WriteLine(
-                LogIdent,
-                "Roblox process " + process.Id + " is protected and does not accept tuning, leaving it alone for this session"
-            );
-            return true;
-        }
+
         foreach (string error in errors)
-        {
             App.Logger.WriteLine(LogIdent, error);
-        }
+
         if (errors.Count == 0)
         {
             App.Logger.WriteLine(
                 LogIdent,
                 "Roblox process "
                     + process.Id
-                    + (focused ? " is focused, full performance applied" : " lost focus, lower priority applied while keeping full speed")
+                    + (focused ? " is focused, captured settings restored" : " lost focus, lower priority applied while preserving other process settings")
             );
         }
         return true;
@@ -365,7 +407,7 @@ internal sealed partial class TasxOptimizer : IDisposable
         return true;
     }
 
-    private static string? SetPriority(Process process, ProcessPriorityClass priority, ref bool denied)
+    private static string? SetPriority(Process process, ProcessPriorityClass priority)
     {
         try
         {
@@ -381,32 +423,57 @@ internal sealed partial class TasxOptimizer : IDisposable
         }
         catch (Exception ex)
         {
-            denied |= IsAccessDenied(ex);
             return "Priority change failed for process " + process.Id + ": " + ex.Message;
         }
     }
 
-    private static string? SetFullSpeed(Process process, bool keep, ref bool denied)
+    private static bool TryGetPowerThrottling(Process process, out PowerThrottlingState state)
     {
-        PowerThrottlingState state = new PowerThrottlingState
-        {
-            Version = PowerThrottlingCurrentVersion,
-            ControlMask = keep ? ExecutionSpeed : 0u,
-            StateMask = 0u,
-        };
+        state = new PowerThrottlingState();
         try
         {
-            if (!SetProcessInformation(process.Handle, ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>()))
+            return GetProcessPowerThrottling(
+                process.Handle,
+                ProcessPowerThrottling,
+                ref state,
+                (uint)Marshal.SizeOf<PowerThrottlingState>()
+            );
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static PowerThrottlingState CreateFullSpeedState() =>
+        new()
+        {
+            Version = PowerThrottlingCurrentVersion,
+            ControlMask = ExecutionSpeed,
+            StateMask = 0u,
+        };
+
+    private static bool SamePowerThrottlingState(PowerThrottlingState left, PowerThrottlingState right) =>
+        left.Version == right.Version && left.ControlMask == right.ControlMask && left.StateMask == right.StateMask;
+
+    private static string? SetPowerThrottling(Process process, PowerThrottlingState state)
+    {
+        try
+        {
+            if (!SetProcessInformation(
+                process.Handle,
+                ProcessPowerThrottling,
+                ref state,
+                (uint)Marshal.SizeOf<PowerThrottlingState>()
+            ))
             {
                 int code = Marshal.GetLastWin32Error();
-                denied |= code == AccessDenied;
                 return "Power throttling change failed for process " + process.Id + " with code " + code;
             }
             return null;
         }
         catch (Exception ex)
         {
-            denied |= IsAccessDenied(ex);
             return "Power throttling change failed for process " + process.Id + ": " + ex.Message;
         }
     }
@@ -459,16 +526,25 @@ internal sealed partial class TasxOptimizer : IDisposable
         if (!HasExited(process) && !instance.Hardened)
         {
             List<string> errors = new List<string>(3);
-            bool denied = false;
-            AddError(errors, SetFullSpeed(process, keep: false, ref denied));
-            AddError(errors, SetPriority(process, instance.OriginalPriority, ref denied));
-            RobloxProcessOptimizer.SetMemoryPriority(process, low: false);
-            if (errors.Count > 0 && !denied && !IsExiting(process))
+            if (instance.PowerThrottlingChanged && instance.OriginalPowerThrottling is PowerThrottlingState originalPower)
+                AddError(errors, SetPowerThrottling(process, originalPower));
+
+            if (instance.PriorityChanged)
+                AddError(errors, SetPriority(process, instance.OriginalPriority));
+
+            if (
+                instance.MemoryPriorityChanged
+                && instance.OriginalMemoryPriority is uint originalMemoryPriority
+                && !RobloxProcessOptimizer.SetMemoryPriority(process, originalMemoryPriority)
+            )
+            {
+                errors.Add("Original memory priority could not be restored for process " + process.Id);
+            }
+
+            if (errors.Count > 0 && !IsExiting(process))
             {
                 foreach (string error in errors)
-                {
                     App.Logger.WriteLine(LogIdent, error);
-                }
             }
         }
         process.Dispose();
