@@ -27,7 +27,7 @@ internal static partial class NativeControlFlagAnalyzer
     private const int StatusOk = 0;
 
     [LibraryImport(Library, EntryPoint = "voidcontrol_analyze_flags")]
-    private static partial int Analyze(ref NativeFlagSnapshot input, out uint findings);
+    private static partial int Analyze(in NativeFlagSnapshot input, out uint findings);
 
     internal static bool TryAnalyze(
         IReadOnlyDictionary<string, string?> flags,
@@ -51,7 +51,7 @@ internal static partial class NativeControlFlagAnalyzer
 
         try
         {
-            return Analyze(ref snapshot, out findings) == StatusOk;
+            return Analyze(in snapshot, out findings) == StatusOk;
         }
         catch (Exception exception) when (
             exception is DllNotFoundException
