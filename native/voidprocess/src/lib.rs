@@ -232,10 +232,213 @@ pub extern "C" fn voidprocess_set_affinity_mask(
     })
 }
 
+
+
+const PROCESS_SET_QUOTA: u32 = 0x0100;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const QUOTA_LIMITS_HARDWS_MIN_DISABLE: u32 = 0x2;
+const QUOTA_LIMITS_HARDWS_MAX_ENABLE: u32 = 0x4;
+const QUOTA_LIMITS_HARDWS_MAX_DISABLE: u32 = 0x8;
+const WORKING_SET_MODE_REMOVE_LIMIT: u32 = 0;
+const WORKING_SET_MODE_APPLY_LIMIT: u32 = 1;
+const WORKING_SET_STAGE_OPEN_PROCESS: u32 = 1;
+const WORKING_SET_STAGE_QUERY: u32 = 2;
+const WORKING_SET_STAGE_SET: u32 = 3;
+const WORKING_SET_DISPOSITION_UNCHANGED: u32 = 0;
+const WORKING_SET_DISPOSITION_REMOVED: u32 = 1;
+const WORKING_SET_DISPOSITION_APPLIED: u32 = 2;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> Handle;
+    fn CloseHandle(handle: Handle) -> i32;
+    fn GetProcessWorkingSetSizeEx(
+        process: Handle,
+        minimum_working_set_size: *mut usize,
+        maximum_working_set_size: *mut usize,
+        flags: *mut u32,
+    ) -> i32;
+    fn SetProcessWorkingSetSizeEx(
+        process: Handle,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        flags: u32,
+    ) -> i32;
+}
+
+struct OwnedProcessHandle(Handle);
+
+impl Drop for OwnedProcessHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CloseHandle(self.0); }
+        }
+    }
+}
+
+fn last_win32_error() -> u32 {
+    let error = unsafe { GetLastError() };
+    if error == 0 { ERROR_GEN_FAILURE } else { error }
+}
+
+fn calculate_working_set_floor(current_minimum: usize, minimum_floor_bytes: u64, limit_bytes: u64) -> usize {
+    let required_minimum = minimum_floor_bytes.min(usize::MAX as u64) as usize;
+    let maximum_allowed = (limit_bytes / 4).min(usize::MAX as u64) as usize;
+    current_minimum.max(required_minimum).min(maximum_allowed)
+}
+
+/// Applies or removes the hard working-set limit for a process ID.
+/// The process handle is owned and closed in Rust; no HANDLE crosses the FFI boundary.
+/// Stage identifies the failing Win32 operation. Disposition is set for successful calls.
+///
+/// # Safety
+/// Both output pointers must be writable and must not alias each other.
+#[no_mangle]
+pub extern "C" fn voidprocess_configure_working_set(
+    process_id: u32,
+    mode: u32,
+    limit_bytes: u64,
+    minimum_floor_bytes: u64,
+    stage: *mut u32,
+    disposition: *mut u32,
+) -> u32 {
+    if stage.is_null() || disposition.is_null() {
+        return ERROR_INVALID_PARAMETER;
+    }
+    unsafe {
+        *stage = 0;
+        *disposition = WORKING_SET_DISPOSITION_UNCHANGED;
+    }
+
+    if process_id == 0
+        || !matches!(mode, WORKING_SET_MODE_REMOVE_LIMIT | WORKING_SET_MODE_APPLY_LIMIT)
+        || (mode == WORKING_SET_MODE_APPLY_LIMIT
+            && (limit_bytes == 0 || minimum_floor_bytes == 0 || limit_bytes > usize::MAX as u64))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    guarded_status(|| unsafe {
+        SetLastError(0);
+        let raw_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+        if raw_handle.is_null() {
+            *stage = WORKING_SET_STAGE_OPEN_PROCESS;
+            return last_win32_error();
+        }
+
+        let process = OwnedProcessHandle(raw_handle);
+        let mut minimum = 0usize;
+        let mut maximum = 0usize;
+        let mut flags = 0u32;
+
+        SetLastError(0);
+        if GetProcessWorkingSetSizeEx(process.0, &mut minimum, &mut maximum, &mut flags) == 0 {
+            *stage = WORKING_SET_STAGE_QUERY;
+            return last_win32_error();
+        }
+
+        if mode == WORKING_SET_MODE_REMOVE_LIMIT {
+            if (flags & QUOTA_LIMITS_HARDWS_MAX_ENABLE) == 0 {
+                return 0;
+            }
+
+            *stage = WORKING_SET_STAGE_SET;
+            SetLastError(0);
+            if SetProcessWorkingSetSizeEx(
+                process.0,
+                minimum,
+                maximum,
+                QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE,
+            ) == 0 {
+                return last_win32_error();
+            }
+            *disposition = WORKING_SET_DISPOSITION_REMOVED;
+            return 0;
+        }
+
+        let requested_maximum = limit_bytes as usize;
+        if (flags & QUOTA_LIMITS_HARDWS_MAX_ENABLE) != 0 && maximum == requested_maximum {
+            return 0;
+        }
+
+        let requested_minimum = calculate_working_set_floor(minimum, minimum_floor_bytes, limit_bytes);
+        *stage = WORKING_SET_STAGE_SET;
+        SetLastError(0);
+        if SetProcessWorkingSetSizeEx(
+            process.0,
+            requested_minimum,
+            requested_maximum,
+            QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE,
+        ) == 0 {
+            return last_win32_error();
+        }
+
+        *disposition = WORKING_SET_DISPOSITION_APPLIED;
+        0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+
+
+
+    #[test]
+    fn calculates_working_set_floor_without_exceeding_one_quarter_of_limit() {
+        const SIXTY_FOUR_MB: u64 = 64 * 1024 * 1024;
+        const FOUR_GB: u64 = 4 * 1024 * 1024 * 1024;
+        assert_eq!(calculate_working_set_floor(32 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), 64 * 1024 * 1024);
+        assert_eq!(calculate_working_set_floor(128 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), 128 * 1024 * 1024);
+        assert_eq!(calculate_working_set_floor(512 * 1024 * 1024, SIXTY_FOUR_MB, FOUR_GB), FOUR_GB as usize / 4);
+    }
+
+    #[test]
+    fn rejects_invalid_working_set_requests_before_opening_a_process() {
+        let mut stage = u32::MAX;
+        let mut disposition = u32::MAX;
+        assert_eq!(
+            voidprocess_configure_working_set(0, WORKING_SET_MODE_APPLY_LIMIT, 1024, 64, &mut stage, &mut disposition),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(stage, 0);
+        assert_eq!(disposition, WORKING_SET_DISPOSITION_UNCHANGED);
+        assert_eq!(
+            voidprocess_configure_working_set(1, 99, 1024, 64, &mut stage, &mut disposition),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            voidprocess_configure_working_set(1, WORKING_SET_MODE_APPLY_LIMIT, 0, 64, &mut stage, &mut disposition),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            voidprocess_configure_working_set(1, WORKING_SET_MODE_APPLY_LIMIT, 1024, 0, &mut stage, &mut disposition),
+            ERROR_INVALID_PARAMETER
+        );
+    }
+
+    #[test]
+    fn rejects_null_working_set_result_pointers() {
+        let mut stage = u32::MAX;
+        let mut disposition = u32::MAX;
+        assert_eq!(
+            voidprocess_configure_working_set(1, WORKING_SET_MODE_REMOVE_LIMIT, 0, 0, std::ptr::null_mut(), &mut disposition),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(disposition, u32::MAX);
+        assert_eq!(
+            voidprocess_configure_working_set(1, WORKING_SET_MODE_REMOVE_LIMIT, 0, 0, &mut stage, std::ptr::null_mut()),
+            ERROR_INVALID_PARAMETER
+        );
+    }
+
+    #[test]
+    fn working_set_flags_match_the_windows_quota_contract() {
+        assert_eq!(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0x1100);
+        assert_eq!(QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE, 0x6);
+        assert_eq!(QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE, 0xA);
+    }
 
     #[test]
     fn windows_x64_process_masks_use_pointer_sized_eight_byte_values() {
