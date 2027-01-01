@@ -2,7 +2,9 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** phased migration underway. The first Control Center preset slice is merged into `main`; the second FastFlag-rule slice is under validation on a separate branch and is not yet included in a release.
+**Status:** phased migration underway. The Control Center preset and FastFlag-rule slices are merged into `main`; the third boolean-settings slice is open as [PR #29](https://github.com/Chasovoy/Voidstrap/pull/29) and awaits its validation gate.
+
+> **Current development scope (2027-01-01): Windows x64 only.** Active feature work, Rust migration, builds, tests, and release validation target Windows. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
 ## Executive conclusion
 
@@ -130,7 +132,7 @@ Move OS-specific operations behind the existing platform abstraction boundaries.
 
 Do not pretend that all platforms expose the same capabilities. Each Rust platform implementation should return an explicit capability/result and a useful unsupported reason. Preserve restore/rollback behavior for settings that change machine-wide state.
 
-Windows should be the first reference platform because the current published release is Windows x64. Linux and macOS ports should follow with their own targeted tests; they should not be inferred from a successful Windows build.
+Windows x64 is the only active target for this stage. Move Windows-specific operations behind the Windows platform boundary and add Windows-focused Rust tests. Linux/macOS implementations and the Android workspace are frozen for now: do not extend, refactor, validate, or package them during this phase. Keep existing code that is still required by shared Windows compilation; do not remove shared dependencies as part of this scope change. Reopen other targets only after the Windows milestones and an explicit scope decision.
 
 ### Stage 4 — move application orchestration and CLI
 
@@ -154,7 +156,7 @@ References: [Slint](https://github.com/slint-ui/slint) and its [desktop support]
 
 Build a small proof of concept before choosing: main window, navigation, settings editor, data-bound diagnostics, modal confirmation, system tray, notifications, and one platform-specific operation. Compare startup time, memory, accessibility, localization, packaging, theme fidelity, and developer effort. Do not choose a UI framework based only on a demo screenshot.
 
-**Gate:** the prototype can reproduce a representative slice of the existing UI on Windows and at least one other desktop platform without blocking access to required OS APIs.
+**Gate:** the prototype can reproduce a representative slice of the existing UI on Windows x64, including navigation, settings, diagnostics, dialogs, tray/overlay behavior, localization, and the required Windows APIs. Other operating systems are outside the current validation scope.
 
 ### Stage 6 — replace the .NET shell and retire compatibility code
 
@@ -162,7 +164,7 @@ Only after feature parity is established:
 
 - switch the normal release entry point to the Rust application;
 - provide a migration path for existing settings and cached data;
-- package and test the Rust application on every platform that is advertised as supported;
+- package and test the Rust application on Windows x64 during this phase; non-Windows packages and validation remain paused;
 - remove .NET projects and interop only when no shipped feature depends on them;
 - keep the previous build available as a rollback option during the transition.
 
@@ -174,7 +176,7 @@ Do not remove the managed implementation while the Rust implementation is still 
 2. **One source of truth per feature.** Once a Rust implementation is accepted, remove or thin the old C# implementation rather than letting both evolve.
 3. **No user-data breakage.** Settings, profiles, accounts, mods, cache, protocol registrations, and update behavior need explicit compatibility tests.
 4. **No unsafe FFI shortcuts.** Define ownership, lifetime, cancellation, thread-safety, and error semantics at every boundary.
-5. **No assumed platform parity.** Windows, Linux, and macOS need explicit capability checks and their own tests.
+5. **Windows-first scope.** Windows x64 is the only active and verified development target during this phase. Do not infer Linux, macOS, or Android support from Windows validation; keep their existing code frozen until work is explicitly resumed.
 6. **Keep upstream attribution and license obligations.** Porting code does not erase the licenses or notices of inherited code and third-party libraries.
 7. **Do not make Stable depend on the rewrite.** The current Windows release can be stabilized separately. Rust migration should be a controlled development track with its own milestones.
 
@@ -185,7 +187,7 @@ Proceed with a **hybrid-to-Rust migration**, with a clear end goal of a Rust des
 1. First harden and document the existing Rust FFI libraries.
 2. Make new fork-specific core features Rust-first where the module is self-contained.
 3. Move shared settings/diagnostic/CLI logic behind Rust service boundaries.
-4. Move operating-system services one platform and capability at a time.
+4. Move Windows operating-system services and capabilities first. Defer Linux, macOS, and Android work until the Windows application and Rust migration milestones are stable.
 5. Prototype Slint and iced against the real Control Center requirements; choose only after the prototype.
 6. Replace the WPF/LibreWPF UI and .NET app host as the final major migration, not the first.
 
