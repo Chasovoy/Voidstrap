@@ -47,6 +47,14 @@ jobs:
         with:
           dotnet-version: 11.0.100
 
+      - name: Require the main branch for public releases
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne "refs/heads/main") {
+            throw "Public releases must be dispatched from the main branch."
+          }
+
       - name: Build the canonical Windows launcher
         shell: pwsh
         run: .\publish-all.ps1 -Only windows -NoPause -NoSign -Sequential
