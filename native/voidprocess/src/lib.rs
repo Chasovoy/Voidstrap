@@ -26,6 +26,14 @@ unsafe extern "system" {
         process_information_size: u32,
     ) -> i32;
     fn GetLastError() -> u32;
+    fn SetLastError(error: u32);
+    fn SetPriorityClass(process: Handle, priority_class: u32) -> i32;
+    fn GetProcessAffinityMask(
+        process: Handle,
+        process_affinity_mask: *mut usize,
+        system_affinity_mask: *mut usize,
+    ) -> i32;
+    fn SetProcessAffinityMask(process: Handle, process_affinity_mask: usize) -> i32;
 }
 
 #[link(name = "psapi")]
@@ -104,9 +112,172 @@ pub extern "C" fn voidprocess_trim_working_set(process_handle: usize) -> u32 {
     })
 }
 
+
+const PRIORITY_IDLE: u32 = 0x0000_0040;
+const PRIORITY_BELOW_NORMAL: u32 = 0x0000_0400;
+const PRIORITY_NORMAL: u32 = 0x0000_0020;
+const PRIORITY_ABOVE_NORMAL: u32 = 0x0000_0800;
+const PRIORITY_HIGH: u32 = 0x0000_0080;
+const PRIORITY_REALTIME: u32 = 0x0000_0100;
+
+fn is_supported_priority_class(priority_class: u32) -> bool {
+    matches!(
+        priority_class,
+        PRIORITY_IDLE
+            | PRIORITY_BELOW_NORMAL
+            | PRIORITY_NORMAL
+            | PRIORITY_ABOVE_NORMAL
+            | PRIORITY_HIGH
+            | PRIORITY_REALTIME
+    )
+}
+
+/// Sets a Windows process scheduling priority class.
+///
+/// The allowed values match the Win32 priority-class constants used by
+/// System.Diagnostics.ProcessPriorityClass. The process HANDLE is borrowed.
+///
+/// # Safety
+/// The caller must pass a valid process HANDLE owned by the caller.
+#[no_mangle]
+pub extern "C" fn voidprocess_set_priority_class(
+    process_handle: usize,
+    priority_class: u32,
+) -> u32 {
+    if process_handle == 0 {
+        return ERROR_INVALID_HANDLE;
+    }
+    if !is_supported_priority_class(priority_class) {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    guarded_status(|| unsafe {
+        SetLastError(0);
+        if SetPriorityClass(process_handle as Handle, priority_class) != 0 {
+            0
+        } else {
+            let error = GetLastError();
+            if error == 0 { ERROR_GEN_FAILURE } else { error }
+        }
+    })
+}
+
+/// Reads the process and system affinity masks for a Windows process.
+///
+/// Both output masks are pointer-sized and the ABI is built for Windows x64.
+/// The process HANDLE is borrowed.
+///
+/// # Safety
+/// The handle and both output pointers must be valid.
+#[no_mangle]
+pub extern "C" fn voidprocess_get_affinity_mask(
+    process_handle: usize,
+    process_affinity_mask: *mut usize,
+    system_affinity_mask: *mut usize,
+) -> u32 {
+    if process_affinity_mask.is_null() || system_affinity_mask.is_null() {
+        return ERROR_INVALID_PARAMETER;
+    }
+    unsafe {
+        *process_affinity_mask = 0;
+        *system_affinity_mask = 0;
+    }
+    if process_handle == 0 {
+        return ERROR_INVALID_HANDLE;
+    }
+
+    guarded_status(|| unsafe {
+        SetLastError(0);
+        if GetProcessAffinityMask(
+            process_handle as Handle,
+            process_affinity_mask,
+            system_affinity_mask,
+        ) != 0
+        {
+            0
+        } else {
+            let error = GetLastError();
+            if error == 0 { ERROR_GEN_FAILURE } else { error }
+        }
+    })
+}
+
+/// Sets a Windows process affinity mask.
+///
+/// A zero mask is rejected before calling Windows. The OS validates that all
+/// requested processors belong to the process's allowed system mask.
+///
+/// # Safety
+/// The caller must pass a valid process HANDLE owned by the caller.
+#[no_mangle]
+pub extern "C" fn voidprocess_set_affinity_mask(
+    process_handle: usize,
+    process_affinity_mask: usize,
+) -> u32 {
+    if process_handle == 0 {
+        return ERROR_INVALID_HANDLE;
+    }
+    if process_affinity_mask == 0 {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    guarded_status(|| unsafe {
+        SetLastError(0);
+        if SetProcessAffinityMask(process_handle as Handle, process_affinity_mask) != 0 {
+            0
+        } else {
+            let error = GetLastError();
+            if error == 0 { ERROR_GEN_FAILURE } else { error }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn windows_x64_process_masks_use_pointer_sized_eight_byte_values() {
+        assert_eq!(size_of::<usize>(), 8);
+    }
+
+    #[test]
+    fn rejects_null_handles_for_priority_and_affinity_calls() {
+        assert_eq!(voidprocess_set_priority_class(0, PRIORITY_NORMAL), ERROR_INVALID_HANDLE);
+        assert_eq!(voidprocess_get_affinity_mask(0, &mut 1usize, &mut 1usize), ERROR_INVALID_HANDLE);
+        assert_eq!(voidprocess_set_affinity_mask(0, 1), ERROR_INVALID_HANDLE);
+    }
+
+    #[test]
+    fn rejects_unsupported_priority_class_values_before_calling_windows() {
+        for priority in [0, 1, 0x200, u32::MAX] {
+            assert_eq!(
+                voidprocess_set_priority_class(usize::MAX, priority),
+                ERROR_INVALID_PARAMETER
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_null_affinity_outputs_and_empty_masks() {
+        let mut process_mask = usize::MAX;
+        let mut system_mask = usize::MAX;
+        assert_eq!(
+            voidprocess_get_affinity_mask(1, std::ptr::null_mut(), &mut system_mask),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(system_mask, usize::MAX);
+        assert_eq!(
+            voidprocess_get_affinity_mask(1, &mut process_mask, std::ptr::null_mut()),
+            ERROR_INVALID_PARAMETER
+        );
+
+        assert_eq!(
+            voidprocess_set_affinity_mask(usize::MAX, 0),
+            ERROR_INVALID_PARAMETER
+        );
+    }
 
     #[test]
     fn memory_priority_information_matches_the_windows_abi() {
