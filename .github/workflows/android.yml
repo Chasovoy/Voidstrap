@@ -1,4 +1,4 @@
-name: Android validation
+name: Android validation (paused — Windows-only focus)
 
 on:
   push:
@@ -14,6 +14,8 @@ permissions:
 
 jobs:
   android:
+    # Resume only after explicitly setting the repository variable.
+    if: vars.VOIDSTRAP_ENABLE_ANDROID == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
