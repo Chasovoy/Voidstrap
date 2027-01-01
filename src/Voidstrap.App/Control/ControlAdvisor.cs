@@ -1041,6 +1041,4 @@ public static class ControlAdvisor
     private static int Int(string? value, int fallback) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
 
-    private static double Double(string? value, double fallback) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? parsed : fallback;
 }
