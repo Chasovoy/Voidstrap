@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** the first three Control Center Rust slices (preset catalog, FastFlag diagnostics, and boolean launcher-setting diagnostics) are merged into `main`. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+**Status:** four Control Center Rust slices (preset catalog, FastFlag diagnostics, boolean settings, and numeric diagnostics) are merged into `main`. Ordered Safe Fix evaluation is under review in [PR #33](https://github.com/Chasovoy/Voidstrap/pull/33). The initial Windows process-memory slice is being validated separately. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
 
 > **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
@@ -147,7 +147,22 @@ Rust returns only a finding bit mask. Localized descriptions, values shown to th
 
 **Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge.
 
-### Stage 3 — move platform services one at a time
+### Stage 3 — move Windows platform services
+
+### Initial Windows platform-service slice — process memory controls (in progress)
+
+The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves two existing Win32 calls out of the C# Roblox process optimizer:
+
+- `SetProcessInformation(ProcessMemoryPriority)` for the existing low/normal memory-priority values (2 and 5).
+- `Psapi!EmptyWorkingSet` for the existing one-time working-set trim while Roblox is minimized and unfocused.
+
+The C# adapter passes a borrowed process handle and receives a Win32 status code. Rust never closes the handle or retains process state. If the native library, ABI version, or export is unavailable, the original managed Win32 call remains as a compatibility fallback. A genuine Windows API error is returned to the caller rather than hidden by retrying the same operation through another layer.
+
+**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, CPU affinity, priority class, priority boost, and restoration behavior remain in C#. This slice does not change when or how often either memory operation runs; it only changes the native implementation boundary.
+
+**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
+
+
 
 Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
 
