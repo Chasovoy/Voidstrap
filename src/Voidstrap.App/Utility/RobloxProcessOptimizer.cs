@@ -67,6 +67,10 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsIconic(IntPtr hWnd);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "GetProcessInformation", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessMemoryPriority(IntPtr hProcess, int informationClass, ref uint memoryPriority, uint size);
+
     [LibraryImport("kernel32.dll", EntryPoint = "SetProcessInformation", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetProcessMemoryPriority(IntPtr hProcess, int informationClass, ref uint memoryPriority, uint size);
@@ -105,13 +109,28 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
     }
 
-    internal static bool SetMemoryPriority(Process process, bool low)
+    internal static bool TryGetMemoryPriority(Process process, out uint priority)
+    {
+        priority = MemoryPriorityNormal;
+        if (!Platform.IsWindows)
+            return false;
+        try
+        {
+            return GetProcessMemoryPriority(process.Handle, ProcessMemoryPriorityClass, ref priority, sizeof(uint));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool SetMemoryPriority(Process process, bool low) =>
+        SetMemoryPriority(process, low ? MemoryPriorityLow : MemoryPriorityNormal);
+
+    internal static bool SetMemoryPriority(Process process, uint priority)
     {
         if (!Platform.IsWindows)
-        {
             return true;
-        }
-        uint priority = low ? MemoryPriorityLow : MemoryPriorityNormal;
         try
         {
             int? nativeStatus = NativeProcessMemory.SetMemoryPriority(process.Handle, priority);
