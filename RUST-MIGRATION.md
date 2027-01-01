@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** phased migration underway. The first Control Center preset pilot is being developed on a separate branch; it is not yet merged or included in a release.
+**Status:** phased migration underway. The first Control Center preset slice is merged into `main`; the second FastFlag-rule slice is under validation on a separate branch and is not yet included in a release.
 
 ## Executive conclusion
 
@@ -21,7 +21,7 @@ This inventory is based on the baseline commit above. File counts are approximat
 - The repository tree contains roughly 1,460 C# source files, 180 XAML files, and 100 Rust source files.
 - The solution has 13 C# project files. The main application is \`src/Voidstrap.App\`; shared and platform layers include \`Voidstrap.Core\`, \`Voidstrap.Platform.Abstractions\`, \`Voidstrap.Platform.Windows\`, \`Voidstrap.Platform.Linux\`, \`Voidstrap.Platform.MacOS\`, and the desktop projects.
 - The Windows application project targets .NET and uses WPF and Windows Forms. The cross-platform desktop project uses \`LibreWPF.Sdk\` and custom build logic to support non-Windows targets.
-- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidcontrol\` (new pilot, pending merge), \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
+- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidcontrol\` (Rust-native Control Center preset catalog and FastFlag rule evaluator), \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
 - There is also a Rust project under \`src/VirtualDisplay\` and a separate Android Rust workspace under \`android/rust\`, with its own core/helper crates and vendored PPMd implementation.
 
 Several native boundaries are already in active use:
@@ -96,11 +96,11 @@ Start with logic that has few operating-system dependencies and can be tested us
 
 Keep the current C# UI temporarily. It should call a Rust service rather than contain a second implementation of the same rules. Avoid maintaining duplicate C# and Rust rule engines after a migration slice has passed its parity tests.
 
-### Initial vertical-slice pilot — Control Center presets (in progress)
+### Initial vertical-slice pilot — Control Center presets (merged into main)
 
 The first migration slice is the six built-in Control Center preset definitions: Balanced, Competitive, Cinematic, Laptop, Quiet, and Repair. This logic is deterministic, has no operating-system side effects, and has an existing managed implementation that can act as a parity reference.
 
-The pilot adds a small `native/voidcontrol` Rust library with:
+The first merged slice added a small `native/voidcontrol` Rust library with:
 
 - a versioned C ABI (`voidcontrol_version`, `voidcontrol_get_preset`, `voidcontrol_free`);
 - stable UTF-8 input and JSON output;
@@ -112,7 +112,17 @@ The desktop integration uses a small C# `LibraryImport` adapter. It validates th
 
 **Scope limits:** the diagnostic engine, Safe Fixes, preset preview/application, settings persistence, and UI remain in C# in this first slice. The Rust library only supplies the immutable preset catalog. FreeBSD and unsupported build targets continue using the managed fallback. This is intentionally a pilot, not a claim that the Control Center or desktop application has already been rewritten.
 
-**Acceptance gate:** all six Rust outputs must match the current C# maps exactly; ABI invalid-input and buffer-release tests must pass; Windows, Linux, and macOS build integration must not break; and a missing native library must leave the existing managed path functional.
+**Acceptance gate — passed:** all six Rust outputs match the previous C# maps in exact-output tests; ABI invalid-input and buffer-release tests pass; Windows, Linux, and macOS desktop/package validation succeeded. The optional `macos_overlay_gui` job was skipped by its workflow condition. Missing-library fallback remains in place.
+
+### Second vertical-slice pilot — FastFlag rule evaluation (in progress)
+
+The second slice moves only the deterministic FastFlag checks from the Control Center advisor into the existing `native/voidcontrol` library. The Rust function accepts a small blittable snapshot containing the three graphics API switches, gray-sky switch, texture override state/level, and total flag count. It returns a bit mask for the five existing findings.
+
+The managed layer remains responsible for case-insensitive FastFlag lookup, string-to-number conversion, localized descriptions, report sorting, scoring, and the compatibility rule evaluator when the native symbol is unavailable. The thresholds and semantics are preserved: multiple forced graphics APIs; debug gray sky; texture override levels 0–1; more than 80 flags; and more than 250 flags, with the latter taking precedence.
+
+Rust unit tests cover each rule and the 80/81 and 250/251 boundaries. The native ABI uses fixed-layout integer fields and has no heap allocation or third-party parsing dependency.
+
+**Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remain managed. This slice is separate from the first preset-catalog migration and must pass Windows/Linux native tests plus the full desktop validation before merge.
 
 ### Stage 3 — move platform services one at a time
 

@@ -38,7 +38,7 @@ internal static partial class NativeControlPresets
     [LibraryImport(Library, EntryPoint = "voidcontrol_free")]
     private static partial void Free(IntPtr buffer, nuint length);
 
-    private static bool IsAvailable
+    internal static bool IsAvailable
     {
         get
         {
