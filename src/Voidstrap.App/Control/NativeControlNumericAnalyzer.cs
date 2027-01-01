@@ -76,7 +76,7 @@ internal static partial class NativeControlNumericAnalyzer
             MotionBlurStrengthIndex = ReadInt(settings, "MotionBlurStrengthIndex", 0),
         };
 
-        if (NativeControlPresets.IsAvailable)
+        if (NativeControlPresets.IsAvailable && HasCompatibleLayout())
         {
             try
             {
@@ -96,6 +96,18 @@ internal static partial class NativeControlNumericAnalyzer
 
         return AnalyzeManaged(snapshot);
     }
+
+    private static bool HasCompatibleLayout() =>
+        Marshal.SizeOf<NativeControlNumericSnapshot>() == 40
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.ProcessorCount)).ToInt32() == 0
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.CpuLimit)).ToInt32() == 4
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.CpuLimitIsNumeric)).ToInt32() == 8
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.MaxConcurrentDownloads)).ToInt32() == 12
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.MaxDownloadSegments)).ToInt32() == 16
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.DownloadBufferKb)).ToInt32() == 20
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.CustomFontScale)).ToInt32() == 24
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.FrameGenerationModeIndex)).ToInt32() == 32
+        && Marshal.OffsetOf<NativeControlNumericSnapshot>(nameof(NativeControlNumericSnapshot.MotionBlurStrengthIndex)).ToInt32() == 36;
 
     private static int ReadInt(
         IReadOnlyDictionary<string, string?> settings,
