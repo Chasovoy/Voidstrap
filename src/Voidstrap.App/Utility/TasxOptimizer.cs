@@ -60,6 +60,9 @@ internal sealed partial class TasxOptimizer : IDisposable
 
         public bool PowerThrottlingChanged { get; set; }
 
+        // Used only when this Windows version cannot query the original power-throttling state.
+        public bool PowerThrottlingFallbackApplied { get; set; }
+
         public bool? Focused { get; set; }
 
         public ProcessPriorityClass? AppliedPriority { get; set; }
@@ -322,13 +325,23 @@ internal sealed partial class TasxOptimizer : IDisposable
             instance.PriorityChanged = priority != instance.OriginalPriority;
         }
 
+        PowerThrottlingState desiredPower = CreateFullSpeedState();
         if (instance.OriginalPowerThrottling is PowerThrottlingState originalPower)
         {
-            PowerThrottlingState desiredPower = CreateFullSpeedState();
             string? powerError = SetPowerThrottling(process, desiredPower);
             AddError(errors, powerError);
             if (powerError == null)
                 instance.PowerThrottlingChanged = !SamePowerThrottlingState(originalPower, desiredPower);
+        }
+        else
+        {
+            // Older supported Windows versions may let us set execution-speed throttling
+            // without exposing a query for its original state. Preserve the legacy TASX
+            // behavior, but track it separately because exact restoration is impossible.
+            string? powerError = SetPowerThrottling(process, desiredPower);
+            AddError(errors, powerError);
+            if (powerError == null)
+                instance.PowerThrottlingFallbackApplied = true;
         }
 
         if (instance.OriginalMemoryPriority is uint originalMemoryPriority)
@@ -527,7 +540,21 @@ internal sealed partial class TasxOptimizer : IDisposable
         {
             List<string> errors = new List<string>(3);
             if (instance.PowerThrottlingChanged && instance.OriginalPowerThrottling is PowerThrottlingState originalPower)
+            {
                 AddError(errors, SetPowerThrottling(process, originalPower));
+            }
+            else if (instance.PowerThrottlingFallbackApplied)
+            {
+                // Legacy fallback: the original state was not queryable, so restore the
+                // default execution-speed policy that the previous TASX implementation used.
+                PowerThrottlingState defaultPower = new()
+                {
+                    Version = PowerThrottlingCurrentVersion,
+                    ControlMask = 0u,
+                    StateMask = 0u,
+                };
+                AddError(errors, SetPowerThrottling(process, defaultPower));
+            }
 
             if (instance.PriorityChanged)
                 AddError(errors, SetPriority(process, instance.OriginalPriority));
