@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Voidstrap.Advisor;
 
-[StructLayout(LayoutKind.Sequential)]
+[StructLayout(LayoutKind.Sequential, Pack = 4, Size = 16)]
 internal struct NativeFlagSnapshot
 {
     internal byte PreferD3D11;
