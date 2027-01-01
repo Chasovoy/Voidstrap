@@ -247,6 +247,46 @@ pub unsafe extern "C" fn voidcontrol_analyze_flags(
     }
 }
 
+// Normalized boolean launcher settings supplied by the managed adapter.
+const SET_LAUNCH_BYPASS: u16 = 1 << 0;
+const SET_FASTFLAGS_ENABLED: u16 = 1 << 1;
+const SET_UPDATE_CHECKS: u16 = 1 << 2;
+const SET_CRASH_REPORTS_DISABLED: u16 = 1 << 3;
+const SET_SOFTWARE_RENDER: u16 = 1 << 4;
+const SET_COLOR_SIMULATION: u16 = 1 << 5;
+const SET_ANALYTICS: u16 = 1 << 6;
+const SET_LOG_EXPORT: u16 = 1 << 7;
+const SET_CUSTOM_CHANNEL: u16 = 1 << 8;
+const SET_FORCE_REINSTALL: u16 = 1 << 9;
+const SET_NOTIFICATION_WINDOW: u16 = 1 << 10;
+const SET_UPDATE_NOTICES: u16 = 1 << 11;
+fn analyze_settings(enabled: u16) -> u32 {
+    let mut findings = 0;
+    if enabled & SET_LAUNCH_BYPASS != 0 { findings |= 1 << 0; }
+    if enabled & SET_FASTFLAGS_ENABLED == 0 { findings |= 1 << 1; }
+    if enabled & SET_UPDATE_CHECKS == 0 { findings |= 1 << 2; }
+    if enabled & SET_CRASH_REPORTS_DISABLED != 0 { findings |= 1 << 3; }
+    if enabled & SET_SOFTWARE_RENDER != 0 { findings |= 1 << 4; }
+    if enabled & SET_COLOR_SIMULATION != 0 { findings |= 1 << 5; }
+    if enabled & SET_ANALYTICS != 0 { findings |= 1 << 6; }
+    if enabled & SET_LOG_EXPORT == 0 { findings |= 1 << 7; }
+    if enabled & SET_CUSTOM_CHANNEL != 0 { findings |= 1 << 8; }
+    if enabled & SET_FORCE_REINSTALL != 0 { findings |= 1 << 9; }
+    if enabled & SET_NOTIFICATION_WINDOW == 0 && enabled & SET_UPDATE_NOTICES == 0 { findings |= 1 << 10; }
+    findings
+}
+/// Evaluates the deterministic boolean launcher-setting rules.
+/// # Safety
+/// output must be a valid writable pointer to a u32.
+#[no_mangle]
+pub unsafe extern "C" fn voidcontrol_analyze_settings(enabled: u16, output: *mut u32) -> i32 {
+    if output.is_null() { return STATUS_INVALID; }
+    *output = 0;
+    match catch_unwind(AssertUnwindSafe(|| analyze_settings(enabled))) {
+        Ok(findings) => { *output = findings; STATUS_OK }
+        Err(_) => { *output = 0; STATUS_PANIC }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,4 +463,32 @@ mod tests {
         assert_eq!(std::mem::size_of::<FlagSnapshot>(), 16);
         assert_eq!(std::mem::align_of::<FlagSnapshot>(), 4);
     }
+    #[test]
+    fn settings_analysis_maps_each_boolean_rule() {
+        assert_eq!(analyze_settings(SET_LAUNCH_BYPASS), 1 << 0);
+        assert_eq!(analyze_settings(0), (1 << 1) | (1 << 2) | (1 << 7) | (1 << 10));
+        assert_eq!(analyze_settings(SET_CRASH_REPORTS_DISABLED), 1 << 3);
+        assert_eq!(analyze_settings(SET_SOFTWARE_RENDER), 1 << 4);
+        assert_eq!(analyze_settings(SET_COLOR_SIMULATION), 1 << 5);
+        assert_eq!(analyze_settings(SET_ANALYTICS), 1 << 6);
+        assert_eq!(analyze_settings(SET_CUSTOM_CHANNEL), 1 << 8);
+        assert_eq!(analyze_settings(SET_FORCE_REINSTALL), 1 << 9);
+        assert_eq!(analyze_settings(SET_NOTIFICATION_WINDOW), 0);
+        assert_eq!(analyze_settings(SET_UPDATE_NOTICES), 0);
+    }
+    #[test]
+    fn settings_analysis_notification_rule_requires_both_channels_off() {
+        assert_eq!(analyze_settings(SET_NOTIFICATION_WINDOW | SET_UPDATE_NOTICES), 0);
+        assert_eq!(analyze_settings(SET_NOTIFICATION_WINDOW), 0);
+        assert_eq!(analyze_settings(SET_UPDATE_NOTICES), 0);
+        assert_eq!(analyze_settings(0) & (1 << 10), 1 << 10);
+    }
+    #[test]
+    fn settings_analysis_c_abi_initializes_output_and_rejects_null() {
+        let mut output = u32::MAX;
+        assert_eq!(unsafe { voidcontrol_analyze_settings(0, &mut output) }, STATUS_OK);
+        assert_eq!(output, (1 << 1) | (1 << 2) | (1 << 7) | (1 << 10));
+        assert_eq!(unsafe { voidcontrol_analyze_settings(0, std::ptr::null_mut()) }, STATUS_INVALID);
+    }
+
 }
