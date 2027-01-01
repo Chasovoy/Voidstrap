@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -320,12 +319,11 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             if (nativeStatus.HasValue)
             {
                 if (nativeStatus.Value != 0)
-                    throw new Win32Exception(nativeStatus.Value);
+                    return;
             }
             else if (!EmptyWorkingSet(process.Handle))
             {
-                int error = Marshal.GetLastPInvokeError();
-                throw new Win32Exception(error == 0 ? 31 : error);
+                return;
             }
 
             process.Refresh();
