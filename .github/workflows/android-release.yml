@@ -1,4 +1,4 @@
-name: Android release packages
+name: Android release packages (paused — Windows-only focus)
 
 on:
   workflow_dispatch:
@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   packages:
+    # Resume only after explicitly setting the repository variable.
+    if: vars.VOIDSTRAP_ENABLE_ANDROID == 'true'
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
