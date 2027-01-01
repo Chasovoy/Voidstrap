@@ -172,7 +172,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) {
               throw "GitHub could not upload the updated release assets."
             }
-            & gh release edit $env:RELEASE_TAG --title $env:RELEASE_TAG --notes $notes
+            $editArgs = @(
+              "release", "edit", $env:RELEASE_TAG,
+              "--title", $env:RELEASE_TAG,
+              "--notes", $notes,
+              "--prerelease=$($env:PRE_RELEASE)"
+            )
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub could not update the existing release metadata."
+            }
           }
           else {
             $ghArgs = @(
