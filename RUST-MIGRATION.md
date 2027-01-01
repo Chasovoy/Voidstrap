@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** the first three Control Center Rust slices (preset catalog, FastFlag diagnostics, and boolean launcher-setting diagnostics) are merged into `main`. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+**Status:** three Control Center Rust slices (preset catalog, FastFlag diagnostics, and boolean launcher-setting diagnostics) are merged into `main`. The numeric diagnostics slice is under review in [PR #32](https://github.com/Chasovoy/Voidstrap/pull/32), and ordered Safe Fix evaluation is under review in [PR #33](https://github.com/Chasovoy/Voidstrap/pull/33). Both use Windows x64 validation. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
 
 > **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
@@ -147,7 +147,24 @@ Rust returns only a finding bit mask. Localized descriptions, values shown to th
 
 **Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge.
 
-### Stage 3 — move platform services one at a time
+### Fifth vertical-slice pilot — ordered Safe Fix evaluation (in progress)
+
+The fifth slice moves the allowlisted mapping from Control Center findings to safe setting changes into the Windows-native `voidcontrol` library. The current allowlist remains unchanged:
+
+- `bypass-launcher` → `LaunchWithoutVoidstrap=false`
+- `priority-realtime-legacy` and `priority-high` → `PriorityLimit=Above Normal`
+- `cpu-pinned` and `cpu-over` → `SelectedCpuPriority=Automatic`
+- `downloads-hot` → `MaxConcurrentDownloads=20`
+- `segments-hot` → `MaxDownloadSegments=12`
+- `buffer-tiny` → `DownloadBufferKb=2048`
+
+The managed adapter sends compact finding IDs in report order. Rust returns a caller-owned sequence of setting/value IDs, preserving the first occurrence of each setting and ignoring unknown findings. No Rust allocation crosses the ABI boundary. The adapter decodes only the exact allowlisted output pairs and falls back to the previous C# mapping if the native entry point is absent or invalid.
+
+**Scope limits:** this moves rule evaluation only. The settings preview, localized confirmation dialog, user approval, AppSettings mutation, persistence, refresh, and rollback/error handling remain in the Windows C# UI. No files, registry keys, processes, or Roblox settings are changed by the analyzer.
+
+**Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
+
+### Stage 3 — move Windows platform services
 
 Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
 

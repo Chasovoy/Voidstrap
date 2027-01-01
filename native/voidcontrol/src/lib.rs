@@ -416,6 +416,114 @@ pub unsafe extern "C" fn voidcontrol_analyze_numeric_settings(
     }
 }
 
+
+const MAX_SAFE_FIX_INPUTS: usize = 256;
+const MAX_SAFE_FIX_OUTPUTS: usize = 6;
+const SAFE_FIX_OUTPUT_BYTES: usize = MAX_SAFE_FIX_OUTPUTS * 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SafeFixEntry {
+    setting_id: u8,
+    value_id: u8,
+}
+
+fn safe_fix_for_finding(finding_id: u8) -> Option<SafeFixEntry> {
+    let entry = match finding_id {
+        1 => SafeFixEntry { setting_id: 1, value_id: 1 }, // bypass-launcher -> false
+        2 | 3 => SafeFixEntry { setting_id: 2, value_id: 2 }, // priority -> Above Normal
+        4 | 5 => SafeFixEntry { setting_id: 3, value_id: 3 }, // CPU affinity -> Automatic
+        6 => SafeFixEntry { setting_id: 4, value_id: 4 }, // downloads -> 20
+        7 => SafeFixEntry { setting_id: 5, value_id: 5 }, // segments -> 12
+        8 => SafeFixEntry { setting_id: 6, value_id: 6 }, // buffer -> 2048
+        _ => return None,
+    };
+    Some(entry)
+}
+
+/// Evaluates the allowlisted, non-destructive Safe Fix mapping.
+/// The input order is significant and is preserved in the output.
+fn analyze_safe_fixes(finding_ids: &[u8], output: &mut [u8]) -> usize {
+    // Make the pure evaluator deterministic even when called directly by tests.
+    // The FFI layer separately clears its caller-owned buffer before validation.
+    output.fill(0);
+
+    let mut seen_settings: u8 = 0;
+    let mut count = 0;
+
+    for &finding_id in finding_ids {
+        let Some(entry) = safe_fix_for_finding(finding_id) else {
+            continue;
+        };
+        let setting_bit = 1u8 << (entry.setting_id - 1);
+        if seen_settings & setting_bit != 0 {
+            continue;
+        }
+        seen_settings |= setting_bit;
+
+        let offset = count * 2;
+        output[offset] = entry.setting_id;
+        output[offset + 1] = entry.value_id;
+        count += 1;
+    }
+
+    count
+}
+
+/// Returns ordered Safe Fix entries as (setting_id, value_id) byte pairs.
+/// The caller owns the output buffer; no native memory is allocated.
+///
+/// # Safety
+/// For a non-zero input length, finding_ids must point to that many readable
+/// bytes. output must point to at least 12 writable bytes. output_count must
+/// point to a writable usize.
+#[no_mangle]
+pub unsafe extern "C" fn voidcontrol_analyze_safe_fixes(
+    finding_ids: *const u8,
+    finding_count: usize,
+    output: *mut u8,
+    output_capacity: usize,
+    output_count: *mut usize,
+) -> i32 {
+    if output_count.is_null() {
+        return STATUS_INVALID;
+    }
+    *output_count = 0;
+
+    if output.is_null() || output_capacity < SAFE_FIX_OUTPUT_BYTES {
+        return STATUS_INVALID;
+    }
+    let output_slice = std::slice::from_raw_parts_mut(output, SAFE_FIX_OUTPUT_BYTES);
+    output_slice.fill(0);
+
+    if finding_count > MAX_SAFE_FIX_INPUTS {
+        return STATUS_INVALID;
+    }
+    if finding_count > 0 && finding_ids.is_null() {
+        return STATUS_INVALID;
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let input = if finding_count == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(finding_ids, finding_count)
+        };
+        analyze_safe_fixes(input, output_slice)
+    }));
+
+    match result {
+        Ok(count) => {
+            *output_count = count;
+            STATUS_OK
+        }
+        Err(_) => {
+            std::slice::from_raw_parts_mut(output, SAFE_FIX_OUTPUT_BYTES).fill(0);
+            *output_count = 0;
+            STATUS_PANIC
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -817,6 +925,122 @@ mod tests {
             unsafe { voidcontrol_analyze_numeric_settings(&input, std::ptr::null_mut()) },
             STATUS_INVALID
         );
+    }
+
+
+
+    #[test]
+    fn safe_fixes_map_all_allowlisted_findings() {
+        let finding_ids = [1, 2, 4, 6, 7, 8];
+        let mut output = [0u8; SAFE_FIX_OUTPUT_BYTES];
+        let count = analyze_safe_fixes(&finding_ids, &mut output);
+        assert_eq!(count, 6);
+        assert_eq!(
+            &output,
+            &[1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]
+        );
+    }
+
+    #[test]
+    fn safe_fixes_preserve_report_order_and_deduplicate_settings() {
+        let finding_ids = [3, 1, 7, 5, 6, 8, 2, 4, 99];
+        let mut output = [0u8; SAFE_FIX_OUTPUT_BYTES];
+        let count = analyze_safe_fixes(&finding_ids, &mut output);
+        assert_eq!(count, 6);
+        assert_eq!(
+            &output,
+            &[2, 2, 1, 1, 5, 5, 3, 3, 4, 4, 6, 6]
+        );
+    }
+
+    #[test]
+    fn safe_fixes_ignore_unknown_ids_and_empty_input() {
+        let mut output = [0xFFu8; SAFE_FIX_OUTPUT_BYTES];
+        assert_eq!(analyze_safe_fixes(&[0, 9, 255], &mut output), 0);
+        assert_eq!(output, [0; SAFE_FIX_OUTPUT_BYTES]);
+
+        assert_eq!(analyze_safe_fixes(&[], &mut output), 0);
+        assert_eq!(output, [0; SAFE_FIX_OUTPUT_BYTES]);
+    }
+
+    #[test]
+    fn safe_fixes_abi_accepts_empty_input_and_rejects_invalid_buffers() {
+        let mut output = [0xFFu8; SAFE_FIX_OUTPUT_BYTES];
+        let mut count = usize::MAX;
+        assert_eq!(
+            unsafe {
+                voidcontrol_analyze_safe_fixes(
+                    std::ptr::null(),
+                    0,
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut count
+                )
+            },
+            STATUS_OK
+        );
+        assert_eq!(count, 0);
+        assert_eq!(output, [0; SAFE_FIX_OUTPUT_BYTES]);
+
+        count = usize::MAX;
+        assert_eq!(
+            unsafe {
+                voidcontrol_analyze_safe_fixes(
+                    std::ptr::null(),
+                    1,
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut count
+                )
+            },
+            STATUS_INVALID
+        );
+        assert_eq!(count, 0);
+
+        count = usize::MAX;
+        assert_eq!(
+            unsafe {
+                voidcontrol_analyze_safe_fixes(
+                    std::ptr::null(),
+                    0,
+                    output.as_mut_ptr(),
+                    SAFE_FIX_OUTPUT_BYTES - 1,
+                    &mut count
+                )
+            },
+            STATUS_INVALID
+        );
+        assert_eq!(count, 0);
+        assert_eq!(output, [0; SAFE_FIX_OUTPUT_BYTES]);
+
+        let input = [1u8];
+        assert_eq!(
+            unsafe {
+                voidcontrol_analyze_safe_fixes(
+                    input.as_ptr(),
+                    input.len(),
+                    output.as_mut_ptr(),
+                    output.len(),
+                    std::ptr::null_mut()
+                )
+            },
+            STATUS_INVALID
+        );
+
+        count = usize::MAX;
+        assert_eq!(
+            unsafe {
+                voidcontrol_analyze_safe_fixes(
+                    input.as_ptr(),
+                    MAX_SAFE_FIX_INPUTS + 1,
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut count
+                )
+            },
+            STATUS_INVALID
+        );
+        assert_eq!(count, 0);
     }
 
 

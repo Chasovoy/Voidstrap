@@ -75,8 +75,15 @@ public static class ControlAdvisor
     public static IReadOnlyDictionary<string, string> GetSafeFixes(ControlReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
-        Dictionary<string, string> fixes = new(StringComparer.Ordinal);
 
+        return NativeControlSafeFixAnalyzer.TryAnalyze(report, out IReadOnlyDictionary<string, string> nativeFixes)
+            ? nativeFixes
+            : GetSafeFixesManaged(report);
+    }
+
+    private static IReadOnlyDictionary<string, string> GetSafeFixesManaged(ControlReport report)
+    {
+        Dictionary<string, string> fixes = new(StringComparer.Ordinal);
         foreach (ControlFinding finding in report.Findings)
         {
             switch (finding.Id)
