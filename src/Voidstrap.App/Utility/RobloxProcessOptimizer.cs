@@ -67,6 +67,15 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsIconic(IntPtr hWnd);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "GetProcessInformation", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessMemoryPriority(
+        IntPtr hProcess,
+        int informationClass,
+        ref uint memoryPriority,
+        uint size
+    );
+
     [LibraryImport("kernel32.dll", EntryPoint = "SetProcessInformation", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetProcessMemoryPriority(IntPtr hProcess, int informationClass, ref uint memoryPriority, uint size);
@@ -105,13 +114,33 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
     }
 
-    internal static bool SetMemoryPriority(Process process, bool low)
+    internal static bool TryGetMemoryPriority(Process process, out uint priority)
+    {
+        priority = MemoryPriorityNormal;
+        if (!Platform.IsWindows)
+            return false;
+        try
+        {
+            return GetProcessMemoryPriority(
+                process.Handle,
+                ProcessMemoryPriorityClass,
+                ref priority,
+                sizeof(uint)
+            );
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool SetMemoryPriority(Process process, bool low) =>
+        SetMemoryPriority(process, low ? MemoryPriorityLow : MemoryPriorityNormal);
+
+    internal static bool SetMemoryPriority(Process process, uint priority)
     {
         if (!Platform.IsWindows)
-        {
             return true;
-        }
-        uint priority = low ? MemoryPriorityLow : MemoryPriorityNormal;
         try
         {
             int? nativeStatus = NativeProcessMemory.SetMemoryPriority(process.Handle, priority);
@@ -171,7 +200,9 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             RobloxMemoryLimit.Apply(process, settings.RobloxMemoryLimitMb);
         }
-        TryApplyPriority(process, ResolvePriority(settings));
+        // TASX must capture the process's actual launch priority before changing it.
+        if (!settings.TasxOptimization)
+            TryApplyPriority(process, ResolvePriority(settings));
     }
 
     public void Start()
@@ -224,11 +255,37 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             _lastMemoryLimitMb = memoryLimit;
         }
-        if (settings.TasxOptimization)
-        {
-            return;
-        }
         bool focused = IsProcessFocused();
+
+        // CPU affinity is independent of TASX focus/priority tuning and must remain active with TASX enabled.
+        int? cpuLimit = GetCpuLimit(settings.SelectedCpuPriority);
+        if (_lastCpuLimit != cpuLimit)
+        {
+            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
+            {
+                try
+                {
+                    process.Refresh();
+                    IntPtr originalAffinity = GetProcessAffinity(process);
+                    if (originalAffinity == IntPtr.Zero)
+                        throw new InvalidOperationException("Windows returned an empty original CPU affinity mask");
+                    _originalAffinity = originalAffinity;
+                }
+                catch (Exception ex)
+                {
+                    App.Logger.WriteLine(
+                        "RobloxProcessOptimizer",
+                        "Original CPU affinity could not be captured: " + ex.Message
+                    );
+                }
+            }
+
+            TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
+            _lastCpuLimit = cpuLimit;
+        }
+
+        if (settings.TasxOptimization)
+            return;
         ProcessPriorityClass desiredPriority = ResolveRuntimePriority(settings, focused);
         if (_lastRequestedPriority != desiredPriority)
             _priorityFailureLogged = false;
@@ -273,22 +330,6 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             {
                 App.Logger.WriteLine("RobloxProcessOptimizer", "Priority boost could not be restored: " + ex.Message);
             }
-        }
-        int? cpuLimit = GetCpuLimit(settings.SelectedCpuPriority);
-        if (_lastCpuLimit != cpuLimit)
-        {
-            if (cpuLimit.HasValue && !_originalAffinity.HasValue)
-            {
-                try
-                {
-                    _originalAffinity = GetProcessAffinity(process);
-                }
-                catch
-                {
-                }
-            }
-            TryApplyCpuLimit(process, settings.SelectedCpuPriority, _originalAffinity);
-            _lastCpuLimit = cpuLimit;
         }
         bool lowerMemoryPriority = settings.ReduceMemoryOutOfFocus && !focused;
         if (_memoryPriorityLowered != lowerMemoryPriority && SetMemoryPriority(process, lowerMemoryPriority))
@@ -488,50 +529,105 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         int? limit = GetCpuLimit(selection);
         if (!limit.HasValue)
         {
-            if (originalAffinity.HasValue)
-            {
-                try
-                {
-                    SetProcessAffinity(process, originalAffinity.Value);
-                }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
-                }
-            }
+            RestoreCpuAffinity(process, originalAffinity);
             return;
         }
-        int processorCount = ProcessorCount;
+
+        if (!originalAffinity.HasValue || originalAffinity.Value == IntPtr.Zero)
+        {
+            App.Logger.WriteLine(
+                "RobloxProcessOptimizer",
+                "CPU limit skipped because the original affinity mask could not be captured safely"
+            );
+            return;
+        }
+
         int pointerBits = IntPtr.Size * 8;
-        if (processorCount > pointerBits)
+        if (Platform.IsWindows && ProcessorCount > pointerBits)
         {
             App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because this system uses Windows processor groups");
             return;
         }
-        if (limit.Value >= processorCount)
+
+        if (!Platform.IsWindows)
         {
-            if (originalAffinity.HasValue)
+            if (limit.Value >= ProcessorCount)
             {
-                try
-                {
-                    SetProcessAffinity(process, originalAffinity.Value);
-                }
-                catch (Exception ex)
-                {
-                    App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
-                }
+                RestoreCpuAffinity(process, originalAffinity);
+                return;
+            }
+
+            try
+            {
+                ulong legacyMask = (1UL << limit.Value) - 1UL;
+                SetProcessAffinity(process, new IntPtr(unchecked((long)legacyMask)));
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors");
+            }
+            catch (Exception ex)
+            {
+                App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity change failed: " + ex.Message);
             }
             return;
         }
+
+        ulong originalMask = unchecked((ulong)originalAffinity.Value.ToInt64());
+        List<int> allowedCpus = new List<int>();
+        for (int cpu = 0; cpu < pointerBits; cpu++)
+        {
+            if ((originalMask & (1UL << cpu)) != 0)
+                allowedCpus.Add(cpu);
+        }
+
+        if (allowedCpus.Count == 0)
+        {
+            App.Logger.WriteLine(
+                "RobloxProcessOptimizer",
+                "CPU limit skipped because the original affinity mask contains no representable CPUs"
+            );
+            return;
+        }
+
+        if (limit.Value >= allowedCpus.Count)
+        {
+            RestoreCpuAffinity(process, originalAffinity);
+            return;
+        }
+
+        ulong selectedMask = 0;
+        for (int index = 0; index < limit.Value; index++)
+            selectedMask |= 1UL << allowedCpus[index];
+
+        if (selectedMask == 0)
+        {
+            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit skipped because the selected affinity mask is empty");
+            return;
+        }
+
         try
         {
-            ulong mask = (1UL << limit.Value) - 1UL;
-            SetProcessAffinity(process, new IntPtr(unchecked((long)mask)));
-            App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors");
+            SetProcessAffinity(process, new IntPtr(unchecked((long)selectedMask)));
+            App.Logger.WriteLine(
+                "RobloxProcessOptimizer",
+                "Roblox CPU limit set to " + limit.Value + " logical processors within its original allowed CPU mask"
+            );
         }
         catch (Exception ex)
         {
-            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU limit change failed: " + ex.Message);
+            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity change failed: " + ex.Message);
+        }
+    }
+
+    private static void RestoreCpuAffinity(Process process, IntPtr? originalAffinity)
+    {
+        if (!originalAffinity.HasValue || originalAffinity.Value == IntPtr.Zero)
+            return;
+        try
+        {
+            SetProcessAffinity(process, originalAffinity.Value);
+        }
+        catch (Exception ex)
+        {
+            App.Logger.WriteLine("RobloxProcessOptimizer", "CPU affinity could not be restored: " + ex.Message);
         }
     }
 
