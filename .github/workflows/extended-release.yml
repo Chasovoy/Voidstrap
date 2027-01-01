@@ -22,9 +22,9 @@ on:
         required: true
         type: string
       prerelease:
-        description: Mark as a pre-release (set false for a stable release)
+        description: Enable only for a pre-release; stable release is the default
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:
