@@ -1,8 +1,8 @@
 # Rust migration assessment and roadmap
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
-**Baseline:** \`main\` at \`631d8eee3a35bc2fb07207416d89f9119b6e2dc1\` (the \`extended-2\` release commit)  
-**Status:** proposal and technical assessment only; this document does not start or claim completion of a rewrite.
+**Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
+**Status:** phased migration underway. The first Control Center preset pilot is being developed on a separate branch; it is not yet merged or included in a release.
 
 ## Executive conclusion
 
@@ -21,7 +21,7 @@ This inventory is based on the baseline commit above. File counts are approximat
 - The repository tree contains roughly 1,460 C# source files, 180 XAML files, and 100 Rust source files.
 - The solution has 13 C# project files. The main application is \`src/Voidstrap.App\`; shared and platform layers include \`Voidstrap.Core\`, \`Voidstrap.Platform.Abstractions\`, \`Voidstrap.Platform.Windows\`, \`Voidstrap.Platform.Linux\`, \`Voidstrap.Platform.MacOS\`, and the desktop projects.
 - The Windows application project targets .NET and uses WPF and Windows Forms. The cross-platform desktop project uses \`LibreWPF.Sdk\` and custom build logic to support non-Windows targets.
-- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
+- The repository already has native Rust crates under \`native/\`: \`voidclip\`, \`voidcontrol\` (new pilot, pending merge), \`voidimage\`, \`voidlauncher\`, \`voidlog\`, \`voidpkg\`, \`voidrpc\`, and \`voidstate\`.
 - There is also a Rust project under \`src/VirtualDisplay\` and a separate Android Rust workspace under \`android/rust\`, with its own core/helper crates and vendored PPMd implementation.
 
 Several native boundaries are already in active use:
@@ -95,6 +95,24 @@ Start with logic that has few operating-system dependencies and can be tested us
 - pure parts of archive/path validation that are not already covered by \`voidpkg\`.
 
 Keep the current C# UI temporarily. It should call a Rust service rather than contain a second implementation of the same rules. Avoid maintaining duplicate C# and Rust rule engines after a migration slice has passed its parity tests.
+
+### Initial vertical-slice pilot — Control Center presets (in progress)
+
+The first migration slice is the six built-in Control Center preset definitions: Balanced, Competitive, Cinematic, Laptop, Quiet, and Repair. This logic is deterministic, has no operating-system side effects, and has an existing managed implementation that can act as a parity reference.
+
+The pilot adds a small `native/voidcontrol` Rust library with:
+
+- a versioned C ABI (`voidcontrol_version`, `voidcontrol_get_preset`, `voidcontrol_free`);
+- stable UTF-8 input and JSON output;
+- explicit status codes for invalid input, unknown presets, and caught panics;
+- one Rust-owned source of preset values;
+- Rust tests that compare all six output maps with the existing C# catalog and exercise the buffer ownership contract.
+
+The desktop integration uses a small C# `LibraryImport` adapter. It validates the returned buffer size and JSON shape, releases native memory in `finally`, and falls back to the existing C# preset table when the library is unavailable. Windows builds use the existing `native/crate.proj` mechanism; Linux and macOS builds use a dedicated Cargo packaging script. The desktop validation workflow runs the Rust unit tests on Windows and Linux.
+
+**Scope limits:** the diagnostic engine, Safe Fixes, preset preview/application, settings persistence, and UI remain in C# in this first slice. The Rust library only supplies the immutable preset catalog. FreeBSD and unsupported build targets continue using the managed fallback. This is intentionally a pilot, not a claim that the Control Center or desktop application has already been rewritten.
+
+**Acceptance gate:** all six Rust outputs must match the current C# maps exactly; ABI invalid-input and buffer-release tests must pass; Windows, Linux, and macOS build integration must not break; and a missing native library must leave the existing managed path functional.
 
 ### Stage 3 — move platform services one at a time
 
