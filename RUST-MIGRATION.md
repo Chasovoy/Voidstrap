@@ -147,6 +147,23 @@ Rust returns only a finding bit mask. Localized descriptions, values shown to th
 
 **Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge.
 
+### Fifth vertical-slice pilot — ordered Safe Fix evaluation (in progress)
+
+The fifth slice moves the allowlisted mapping from Control Center findings to safe setting changes into the Windows-native `voidcontrol` library. The current allowlist remains unchanged:
+
+- `bypass-launcher` → `LaunchWithoutVoidstrap=false`
+- `priority-realtime-legacy` and `priority-high` → `PriorityLimit=Above Normal`
+- `cpu-pinned` and `cpu-over` → `SelectedCpuPriority=Automatic`
+- `downloads-hot` → `MaxConcurrentDownloads=20`
+- `segments-hot` → `MaxDownloadSegments=12`
+- `buffer-tiny` → `DownloadBufferKb=2048`
+
+The managed adapter sends compact finding IDs in report order. Rust returns a caller-owned sequence of setting/value IDs, preserving the first occurrence of each setting and ignoring unknown findings. No Rust allocation crosses the ABI boundary. The adapter decodes only the exact allowlisted output pairs and falls back to the previous C# mapping if the native entry point is absent or invalid.
+
+**Scope limits:** this moves rule evaluation only. The settings preview, localized confirmation dialog, user approval, AppSettings mutation, persistence, refresh, and rollback/error handling remain in the Windows C# UI. No files, registry keys, processes, or Roblox settings are changed by the analyzer.
+
+**Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
+
 ### Stage 3 — move platform services one at a time
 
 Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
