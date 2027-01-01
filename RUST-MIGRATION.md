@@ -1,8 +1,9 @@
 # Rust migration assessment and roadmap
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
-**Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** five Control Center Rust slices (preset catalog, FastFlag diagnostics, boolean settings, numeric settings, and ordered Safe Fix evaluation) are merged into `main`. The first Windows process-control slice was merged in [PR #36](https://github.com/Chasovoy/Voidstrap/pull/36); the next slice moves Roblox working-set quota APIs into Rust and is under review. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+**Inventory baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit; original repository inventory snapshot)  
+**Current main:** \`954eef28a72d2c7e17b8d495e876da05dc6527fc\` (post-PR #37, #38, and #40)  
+**Status:** five Control Center Rust slices, the Windows process-control slice [PR #36](https://github.com/Chasovoy/Voidstrap/pull/36), and the Roblox working-set quota slice [PR #37](https://github.com/Chasovoy/Voidstrap/pull/37) are merged into \`main\`. The managed Windows Roblox optimizer and TASX lifecycle were also hardened in [PR #40](https://github.com/Chasovoy/Voidstrap/pull/40): original process settings are captured and restored, live handoff between optimizers is coordinated, and CPU affinity remains independent of TASX focus tuning. The C# desktop shell remains in place while Rust migration proceeds incrementally. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
 
 > **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
@@ -18,7 +19,7 @@ Rust is not automatically a performance upgrade for every launcher operation. Mo
 
 ## 1. What the repository contains today
 
-This inventory is based on the baseline commit above. File counts are approximate repository-tree counts and include inherited or vendored material; they are not counts of fork-authored code.
+This inventory is based on the original inventory baseline above, not the current main commit. File counts are approximate repository-tree counts and include inherited or vendored material; they are not counts of fork-authored code.
 
 - The repository tree contains roughly 1,460 C# source files, 180 XAML files, and 100 Rust source files.
 - The solution has 13 C# project files. The main application is \`src/Voidstrap.App\`; shared and platform layers include \`Voidstrap.Core\`, \`Voidstrap.Platform.Abstractions\`, \`Voidstrap.Platform.Windows\`, \`Voidstrap.Platform.Linux\`, \`Voidstrap.Platform.MacOS\`, and the desktop projects.
@@ -181,7 +182,7 @@ The C# adapter passes a borrowed process handle and receives a Win32 status code
 
 
 
-### Second Windows platform-service slice — Roblox working-set limits (in progress)
+### Second Windows platform-service slice — Roblox working-set limits (merged into main)
 
 This slice moves the process-handle lifecycle and working-set quota APIs used by RobloxMemoryLimit.Apply into native/voidprocess:
 
@@ -193,11 +194,24 @@ The native call performs the query and optional update while holding one process
 
 The C# Win32 implementation remains as a compatibility fallback when the native library/export is unavailable. The new FFI does not pass a process HANDLE across the language boundary.
 
-**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. The native tests cover quota flags, floor calculation, invalid modes/inputs, and output-pointer validation.
+**Acceptance gate — passed:** PR #37 passed Windows x64 native tests, C# compilation, and both Windows publish checks before merge. Tests cover quota flags, floor calculation, invalid modes/inputs, and output-pointer validation.
+
+### Windows process-optimization lifecycle hardening (merged into main)
+
+PR #40 corrected state ownership and handoff behavior in the managed Windows Roblox optimizers. The change deliberately keeps policy and process lifecycle in C# while the low-level Win32 process APIs already moved in PR #36 and #37 remain in Rust.
+
+- TASX captures the original Roblox scheduling priority, memory priority, and power-throttling state before changing them. If a value cannot be read, that specific change is skipped or uses an explicitly tracked legacy fallback; exact restoration is claimed only when the original state was captured.
+- Successful changes are tracked independently and restoration attempts are not short-circuited by a failure restoring another property.
+- The regular optimizer preserves the launch/runtime priority and original memory priority, and restores them before a live settings change hands the process to TASX.
+- The Watcher coordinates this handoff only on the TASX enable edge; repeated settings reloads do not repeat it.
+- CPU affinity stays active independently of TASX focus/priority tuning. Windows masks are selected from the process's original allowed CPU mask, including sparse masks, and are restored on release.
+- The working-set log now describes the limit accurately as a resident-memory working-set limit, not a cap on total committed memory.
+
+**Acceptance gate — passed:** PR #40 passed Windows x64 native tests, C# builds, and both publish tasks on its exact head before merge. The inline P2 finding about the legacy TASX full-speed fallback on Windows versions where the original power-throttling state cannot be queried was addressed, replied to, and resolved. The post-merge `main` validation and release-candidate packaging run are separate checks.
 
 ### Stage 3 — move Windows platform services
 
-Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
+Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. CPU affinity, process priority, working-set APIs, and their native primitives have already been partially migrated or hardened as described above; higher-level policy and lifecycle remain managed for now. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
 
 ### Stage 4 — move application orchestration and CLI
 
