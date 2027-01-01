@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** three Control Center Rust slices (preset catalog, FastFlag diagnostics, and boolean launcher-setting diagnostics) are merged into `main`. The numeric diagnostics slice is under review in [PR #32](https://github.com/Chasovoy/Voidstrap/pull/32), and ordered Safe Fix evaluation is under review in [PR #33](https://github.com/Chasovoy/Voidstrap/pull/33). Both use Windows x64 validation. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+**Status:** five Control Center Rust slices (preset catalog, FastFlag diagnostics, boolean settings, numeric settings, and Safe Fix evaluation) are merged into `main`. The first Windows process-memory Rust slice is under review in [PR #36](https://github.com/Chasovoy/Voidstrap/pull/36). Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
 
 > **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
@@ -163,6 +163,19 @@ The managed adapter sends compact finding IDs in report order. Rust returns a ca
 **Scope limits:** this moves rule evaluation only. The settings preview, localized confirmation dialog, user approval, AppSettings mutation, persistence, refresh, and rollback/error handling remain in the Windows C# UI. No files, registry keys, processes, or Roblox settings are changed by the analyzer.
 
 **Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
+
+### Initial Windows platform-service slice — process memory controls (in progress)
+
+The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves two existing Win32 calls out of the C# Roblox process optimizer:
+
+- `SetProcessInformation(ProcessMemoryPriority)` for the existing low/normal memory-priority values (2 and 5).
+- `Psapi!EmptyWorkingSet` for the existing one-time working-set trim while Roblox is minimized and unfocused.
+
+The C# adapter passes a borrowed process handle and receives a Win32 status code. Rust never closes the handle or retains process state. If the native library, ABI version, or export is unavailable, the original managed Win32 call remains as a compatibility fallback. A genuine Windows API error is returned to the caller rather than hidden by retrying the same operation through another layer.
+
+**Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, CPU affinity, priority class, priority boost, and restoration behavior remain in C#. This slice does not change when or how often either memory operation runs; it only changes the native implementation boundary.
+
+**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
 
 ### Stage 3 — move Windows platform services
 
