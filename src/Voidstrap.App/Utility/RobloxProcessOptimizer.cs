@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -30,7 +31,11 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         Interlocked.Exchange(ref _lastTransitionTicks, Environment.TickCount64);
     }
 
+    public static void ForgetLaunchProfile(int processId) => OriginalLaunchPriorities.TryRemove(processId, out _);
+
     private static readonly int ProcessorCount = Environment.ProcessorCount;
+
+    private static readonly ConcurrentDictionary<int, ProcessPriorityClass> OriginalLaunchPriorities = new();
 
     private readonly int _processId;
 
@@ -43,6 +48,9 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
     private bool _disposed;
 
     private bool _memoryPriorityLowered;
+    private uint? _originalMemoryPriority;
+
+    private bool _memoryPriorityCaptureFailureLogged;
 
     private bool _trimmedWhileMinimized;
 
@@ -200,9 +208,23 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             RobloxMemoryLimit.Apply(process, settings.RobloxMemoryLimitMb);
         }
-        // TASX must capture the process's actual launch priority before changing it.
+        // Preserve the actual priority before applying the launch profile. TASX may be enabled
+        // later in this same Roblox session and must inherit the pre-override value.
         if (!settings.TasxOptimization)
-            TryApplyPriority(process, ResolvePriority(settings));
+        {
+            ProcessPriorityClass requestedPriority = ResolvePriority(settings);
+            try
+            {
+                ProcessPriorityClass originalPriority = process.PriorityClass;
+                if (originalPriority != requestedPriority)
+                    OriginalLaunchPriorities.TryAdd(process.Id, originalPriority);
+            }
+            catch
+            {
+                // TryApplyPriority reports the actionable failure below.
+            }
+            TryApplyPriority(process, requestedPriority);
+        }
     }
 
     public void Start()
@@ -332,9 +354,33 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             }
         }
         bool lowerMemoryPriority = settings.ReduceMemoryOutOfFocus && !focused;
-        if (_memoryPriorityLowered != lowerMemoryPriority && SetMemoryPriority(process, lowerMemoryPriority))
+        if (lowerMemoryPriority && !_originalMemoryPriority.HasValue)
         {
-            _memoryPriorityLowered = lowerMemoryPriority;
+            if (TryGetMemoryPriority(process, out uint originalMemoryPriority))
+            {
+                _originalMemoryPriority = originalMemoryPriority;
+            }
+            else
+            {
+                lowerMemoryPriority = false;
+                if (!_memoryPriorityCaptureFailureLogged)
+                {
+                    _memoryPriorityCaptureFailureLogged = true;
+                    App.Logger.WriteLine(
+                        "RobloxProcessOptimizer",
+                        "Original memory priority could not be captured; reducing Roblox memory priority was skipped"
+                    );
+                }
+            }
+        }
+
+        if (_memoryPriorityLowered != lowerMemoryPriority)
+        {
+            uint desiredMemoryPriority = lowerMemoryPriority
+                ? MemoryPriorityLow
+                : _originalMemoryPriority ?? MemoryPriorityNormal;
+            if (SetMemoryPriority(process, desiredMemoryPriority))
+                _memoryPriorityLowered = lowerMemoryPriority;
         }
         bool minimized = settings.ReduceMemoryOutOfFocus && !focused && !IsStillLaunching(process) && IsMinimized(process);
         if (!minimized)
@@ -411,13 +457,21 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
         if (_memoryPriorityLowered)
         {
-            SetMemoryPriority(process, low: false);
+            uint originalMemoryPriority = _originalMemoryPriority ?? MemoryPriorityNormal;
+            if (!SetMemoryPriority(process, originalMemoryPriority))
+                App.Logger.WriteLine("RobloxProcessOptimizer", "Original memory priority could not be restored");
         }
         if (!App.Settings.Prop.RobloxMemoryLimitEnabled)
         {
             RobloxMemoryLimit.Apply(process, null);
         }
-        if (!ShouldRun(App.Settings.Prop))
+        AppSettings currentSettings = App.Settings.Prop;
+        if (OriginalLaunchPriorities.TryGetValue(_processId, out ProcessPriorityClass originalLaunchPriority))
+        {
+            if (currentSettings.TasxOptimization || !ShouldRun(currentSettings))
+                TryApplyPriority(process, originalLaunchPriority);
+        }
+        else if (!ShouldRun(currentSettings))
         {
             TryApplyPriority(process, ProcessPriorityClass.Normal);
         }
