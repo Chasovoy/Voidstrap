@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Voidstrap.Utility;
 
 /// <summary>
-/// Thin Windows-only adapter for process-memory operations implemented in Rust.
+/// Thin Windows-only adapter for Roblox process memory, priority, and affinity APIs implemented in Rust.
 /// A null status means the native library/export is unavailable and the caller
 /// should use the existing managed Win32 fallback. A zero status means success;
 /// any other value is a Win32 error code.
