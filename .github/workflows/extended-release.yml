@@ -11,6 +11,8 @@ on:
       - "global.json"
       - "publish-all.ps1"
       - "native/voidlauncher/**"
+      - "native/voidcontrol/**"
+      - "build/Packaging/build-voidcontrol.sh"
       - "src/Voidstrap.App/**"
       - "src/Voidstrap.Cross/**"
   workflow_dispatch:
