@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -280,7 +281,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             {
                 try
                 {
-                    _originalAffinity = process.ProcessorAffinity;
+                    _originalAffinity = GetProcessAffinity(process);
                 }
                 catch
                 {
@@ -349,7 +350,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         {
             try
             {
-                process.ProcessorAffinity = _originalAffinity.Value;
+                SetProcessAffinity(process, _originalAffinity.Value);
             }
             catch (Exception ex)
             {
@@ -419,7 +420,20 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             process.Refresh();
             if (process.PriorityClass != priority)
             {
-                process.PriorityClass = priority;
+                int? nativeStatus = NativeProcessMemory.SetPriorityClass(
+                    process.Handle,
+                    unchecked((uint)priority)
+                );
+                if (nativeStatus.HasValue)
+                {
+                    if (nativeStatus.Value != 0)
+                        throw new Win32Exception(nativeStatus.Value);
+                }
+                else
+                {
+                    process.PriorityClass = priority;
+                }
+
                 process.Refresh();
                 if (process.PriorityClass != priority)
                     throw new InvalidOperationException("Windows did not retain the requested Roblox priority");
@@ -435,6 +449,40 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
     }
 
+
+    private static IntPtr GetProcessAffinity(Process process)
+    {
+        int? nativeStatus = NativeProcessMemory.GetProcessAffinityMask(
+            process.Handle,
+            out ulong processAffinityMask,
+            out _
+        );
+        if (nativeStatus.HasValue)
+        {
+            if (nativeStatus.Value != 0)
+                throw new Win32Exception(nativeStatus.Value);
+
+            return new IntPtr(unchecked((long)processAffinityMask));
+        }
+
+        return process.ProcessorAffinity;
+    }
+
+    private static void SetProcessAffinity(Process process, IntPtr affinityMask)
+    {
+        ulong mask = unchecked((ulong)affinityMask.ToInt64());
+        int? nativeStatus = NativeProcessMemory.SetProcessAffinityMask(process.Handle, mask);
+        if (nativeStatus.HasValue)
+        {
+            if (nativeStatus.Value != 0)
+                throw new Win32Exception(nativeStatus.Value);
+
+            return;
+        }
+
+        process.ProcessorAffinity = affinityMask;
+    }
+
     private static void TryApplyCpuLimit(Process process, string? selection, IntPtr? originalAffinity)
     {
         int? limit = GetCpuLimit(selection);
@@ -444,7 +492,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             {
                 try
                 {
-                    process.ProcessorAffinity = originalAffinity.Value;
+                    SetProcessAffinity(process, originalAffinity.Value);
                 }
                 catch (Exception ex)
                 {
@@ -466,7 +514,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
             {
                 try
                 {
-                    process.ProcessorAffinity = originalAffinity.Value;
+                    SetProcessAffinity(process, originalAffinity.Value);
                 }
                 catch (Exception ex)
                 {
@@ -478,7 +526,7 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         try
         {
             ulong mask = (1UL << limit.Value) - 1UL;
-            process.ProcessorAffinity = new IntPtr(unchecked((long)mask));
+            SetProcessAffinity(process, new IntPtr(unchecked((long)mask)));
             App.Logger.WriteLine("RobloxProcessOptimizer", "Roblox CPU limit set to " + limit.Value + " logical processors");
         }
         catch (Exception ex)
