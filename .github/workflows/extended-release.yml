@@ -167,6 +167,16 @@ jobs:
           & gh release view $env:RELEASE_TAG --json tagName 2>$null | Out-Null
           $existingExitCode = $LASTEXITCODE
           if ($existingExitCode -eq 0) {
+            $releaseApiPath = "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+            $existingTargetOutput = & gh api $releaseApiPath --jq ".target_commitish"
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub could not inspect the existing release target."
+            }
+            $existingTarget = ([string]$existingTargetOutput).Trim()
+            if ($existingTarget -ne $env:RELEASE_TARGET_SHA) {
+              throw "Refusing to replace release assets: tag '$env:RELEASE_TAG' points to '$existingTarget', but this build was made from '$env:RELEASE_TARGET_SHA'. Create a new tag for this build."
+            }
+
             & gh release upload $env:RELEASE_TAG "Voidstrap-Windows-x64.zip" "Voidstrap-Windows-x64.zip.sha256" --clobber
             if ($LASTEXITCODE -ne 0) {
               throw "GitHub could not upload the updated release assets."
