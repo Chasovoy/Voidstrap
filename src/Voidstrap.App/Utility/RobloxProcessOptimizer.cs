@@ -33,6 +33,10 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
 
     public static void ForgetLaunchProfile(int processId) => OriginalLaunchPriorities.TryRemove(processId, out _);
 
+    public static bool TryGetLaunchOriginalPriority(int processId, out ProcessPriorityClass priority) =>
+        OriginalLaunchPriorities.TryGetValue(processId, out priority);
+
+
     private static readonly int ProcessorCount = Environment.ProcessorCount;
 
     private static readonly ConcurrentDictionary<int, ProcessPriorityClass> OriginalLaunchPriorities = new();
