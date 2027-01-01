@@ -132,7 +132,7 @@ The third slice moves eleven deterministic boolean settings checks into `native/
 
 The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks remain for the next slice. **Acceptance gate — passed:** PR #29 was merged after Windows, Linux, macOS, and package validation completed successfully. Only Windows x64 will be used for future validation.
 
-### Fourth vertical-slice pilot — numeric Control Center rules (in progress)
+### Fourth vertical-slice pilot — numeric Control Center rules (merged into main)
 
 The fourth slice moves eight deterministic numeric findings into the Windows-native `voidcontrol` library: CPU affinity pinned to one logical processor, a CPU limit above the online processor count, too few or too many concurrent downloads, too many download segments, an undersized download buffer, an unusual Roblox font scale, and frame generation enabled together with motion blur.
 
@@ -145,9 +145,9 @@ Rust returns only a finding bit mask. Localized descriptions, values shown to th
 
 **Scope limits:** the slice does not change settings persistence, application of settings, CPU-affinity operations, download behavior, or Roblox runtime behavior. It only moves deterministic analysis. An older or unavailable native library continues to use the managed compatibility evaluator.
 
-**Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge.
+**Acceptance gate — passed:** PR #32 passed Windows x64 native tests, C# compilation, and both Windows publish checks before merge.
 
-### Fifth vertical-slice pilot — ordered Safe Fix evaluation (in progress)
+### Fifth vertical-slice pilot — ordered Safe Fix evaluation (merged into main)
 
 The fifth slice moves the allowlisted mapping from Control Center findings to safe setting changes into the Windows-native `voidcontrol` library. The current allowlist remains unchanged:
 
@@ -162,7 +162,7 @@ The managed adapter sends compact finding IDs in report order. Rust returns a ca
 
 **Scope limits:** this moves rule evaluation only. The settings preview, localized confirmation dialog, user approval, AppSettings mutation, persistence, refresh, and rollback/error handling remain in the Windows C# UI. No files, registry keys, processes, or Roblox settings are changed by the analyzer.
 
-**Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
+**Acceptance gate — passed:** PR #33 passed Windows x64 native tests, C# compilation, and both Windows publish checks before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
 
 ### Initial Windows platform-service slice — Roblox process controls (in progress)
 
