@@ -113,6 +113,10 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         uint priority = low ? MemoryPriorityLow : MemoryPriorityNormal;
         try
         {
+            int? nativeStatus = NativeProcessMemory.SetMemoryPriority(process.Handle, priority);
+            if (nativeStatus.HasValue)
+                return nativeStatus.Value == 0;
+
             return SetProcessMemoryPriority(process.Handle, ProcessMemoryPriorityClass, ref priority, sizeof(uint));
         }
         catch
@@ -311,11 +315,19 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         }
         try
         {
-            if (EmptyWorkingSet(process.Handle))
+            int? nativeStatus = NativeProcessMemory.TrimWorkingSet(process.Handle);
+            if (nativeStatus.HasValue)
             {
-                process.Refresh();
-                App.Logger.WriteLine("RobloxProcessOptimizer", "Trimmed minimized Roblox working set to " + process.WorkingSet64 / 1048576 + " MB");
+                if (nativeStatus.Value != 0)
+                    return;
             }
+            else if (!EmptyWorkingSet(process.Handle))
+            {
+                return;
+            }
+
+            process.Refresh();
+            App.Logger.WriteLine("RobloxProcessOptimizer", "Trimmed minimized Roblox working set to " + process.WorkingSet64 / 1048576 + " MB");
         }
         catch (Exception ex)
         {
