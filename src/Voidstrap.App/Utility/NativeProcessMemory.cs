@@ -1,0 +1,75 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace Voidstrap.Utility;
+
+/// <summary>
+/// Thin Windows-only adapter for process-memory operations implemented in Rust.
+/// A null status means the native library/export is unavailable and the caller
+/// should use the existing managed Win32 fallback. A zero status means success;
+/// any other value is a Win32 error code.
+/// </summary>
+internal static partial class NativeProcessMemory
+{
+    private const uint SupportedAbiVersion = 1;
+
+    [LibraryImport("voidprocess", EntryPoint = "voidprocess_version")]
+    private static partial uint GetVersion();
+
+    [LibraryImport("voidprocess", EntryPoint = "voidprocess_set_memory_priority")]
+    private static partial uint SetMemoryPriorityNative(nint processHandle, uint memoryPriority);
+
+    [LibraryImport("voidprocess", EntryPoint = "voidprocess_trim_working_set")]
+    private static partial uint TrimWorkingSetNative(nint processHandle);
+
+    internal static int? SetMemoryPriority(nint processHandle, uint memoryPriority)
+    {
+        if (!IsAvailable())
+            return null;
+
+        try
+        {
+            return unchecked((int)SetMemoryPriorityNative(processHandle, memoryPriority));
+        }
+        catch (Exception exception) when (IsNativeUnavailable(exception))
+        {
+            return null;
+        }
+    }
+
+    internal static int? TrimWorkingSet(nint processHandle)
+    {
+        if (!IsAvailable())
+            return null;
+
+        try
+        {
+            return unchecked((int)TrimWorkingSetNative(processHandle));
+        }
+        catch (Exception exception) when (IsNativeUnavailable(exception))
+        {
+            return null;
+        }
+    }
+
+    private static bool IsAvailable()
+    {
+        if (!Platform.IsWindows)
+            return false;
+
+        try
+        {
+            return GetVersion() == SupportedAbiVersion;
+        }
+        catch (Exception exception) when (IsNativeUnavailable(exception))
+        {
+            return false;
+        }
+    }
+
+    private static bool IsNativeUnavailable(Exception exception) =>
+        exception is DllNotFoundException
+            or EntryPointNotFoundException
+            or BadImageFormatException
+            or MarshalDirectiveException;
+}
