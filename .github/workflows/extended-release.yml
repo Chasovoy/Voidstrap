@@ -201,10 +201,11 @@ jobs:
           }
 
           $releaseApiPath = "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
-          $actualPreRelease = (& gh api $releaseApiPath --jq ".prerelease").Trim()
+          $actualPreReleaseOutput = & gh api $releaseApiPath --jq ".prerelease"
           if ($LASTEXITCODE -ne 0) {
             throw "GitHub could not verify the release status."
           }
+          $actualPreRelease = ([string]$actualPreReleaseOutput).Trim()
           if ($actualPreRelease -ne $env:PRE_RELEASE) {
             throw "The published release status ($actualPreRelease) does not match the requested pre-release setting ($env:PRE_RELEASE)."
           }
