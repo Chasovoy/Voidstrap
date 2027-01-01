@@ -164,7 +164,7 @@ The managed adapter sends compact finding IDs in report order. Rust returns a ca
 
 **Acceptance gate — passed:** PR #33 passed Windows x64 native tests, C# compilation, and both Windows publish checks before merge. Tests cover the full allowlist, output order, duplicate findings, unknown IDs, empty input, output capacity, and null pointers.
 
-### Initial Windows platform-service slice — Roblox process controls (in progress)
+### Initial Windows platform-service slice — Roblox process controls (merged into main)
 
 The first system-service slice introduces the Windows-only `native/voidprocess` crate and moves four existing Win32 process-control operations out of the C# Roblox process optimizer:
 
@@ -177,7 +177,23 @@ The C# adapter passes a borrowed process handle and receives a Win32 status code
 
 **Scope limits:** the optimizer polling loop, process discovery, foreground/minimized checks, settings interpretation, transition grace periods, memory-limit logic, priority-boost behavior, and original-affinity capture/restoration lifecycle remain in C#. The CPU-affinity mask calculation and processor-group safety check remain managed. This slice changes only the low-level Win32 calls; it does not change when or how often the operations run.
 
-**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. Linux, macOS, and Android implementations are not part of this crate or its validation.
+**Acceptance gate — passed:** PR #36 passed Windows x64 Rust tests, C# compilation, and both Windows publish checks before merge. Linux, macOS, and Android implementations are not part of this crate or its validation.
+
+
+
+### Second Windows platform-service slice — Roblox working-set limits (in progress)
+
+This slice moves the process-handle lifecycle and working-set quota APIs used by RobloxMemoryLimit.Apply into native/voidprocess:
+
+- OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION).
+- GetProcessWorkingSetSizeEx and SetProcessWorkingSetSizeEx.
+- CloseHandle, with the handle owned and released entirely inside Rust.
+
+The native call performs the query and optional update while holding one process handle, avoiding a query/set race caused by opening separate handles. It reports the failing operation stage separately from the Win32 error so C# can preserve the existing special handling for ERROR_ACCESS_DENIED during OpenProcess. The current C# clamping, 64 MiB minimum-floor rule, one-quarter-of-cap upper bound, logging, Hardened session state, and non-Windows system-memory handling remain managed.
+
+The C# Win32 implementation remains as a compatibility fallback when the native library/export is unavailable. The new FFI does not pass a process HANDLE across the language boundary.
+
+**Acceptance gate:** Windows x64 Rust tests, C# compilation, and both Windows publish checks must pass. The native tests cover quota flags, floor calculation, invalid modes/inputs, and output-pointer validation.
 
 ### Stage 3 — move Windows platform services
 
