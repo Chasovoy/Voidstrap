@@ -132,6 +132,21 @@ The third slice moves eleven deterministic boolean settings checks into `native/
 
 The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks remain for the next slice. **Acceptance gate — passed:** PR #29 was merged after Windows, Linux, macOS, and package validation completed successfully. Only Windows x64 will be used for future validation.
 
+### Fourth vertical-slice pilot — numeric Control Center rules (in progress)
+
+The fourth slice moves eight deterministic numeric findings into the Windows-native `voidcontrol` library: CPU affinity pinned to one logical processor, a CPU limit above the online processor count, too few or too many concurrent downloads, too many download segments, an undersized download buffer, an unusual Roblox font scale, and frame generation enabled together with motion blur.
+
+The C# adapter keeps the original parsing contract before constructing a fixed-layout snapshot:
+- CPU affinity uses the same current-culture `int.TryParse` and first space-delimited token as the previous advisor.
+- Integer settings retain `NumberStyles.Integer` with `InvariantCulture`, the same per-setting defaults, and the same zero/negative handling.
+- Font scale retains `NumberStyles.Float` with `InvariantCulture`; the Rust comparison preserves the previous IEEE-754 behavior for NaN and infinities.
+
+Rust returns only a finding bit mask. Localized descriptions, values shown to the user, ordering, scoring, and report creation remain in C#. The native ABI uses a `repr(C)` snapshot with a verified 40-byte layout and no heap allocation.
+
+**Scope limits:** the slice does not change settings persistence, application of settings, CPU-affinity operations, download behavior, or Roblox runtime behavior. It only moves deterministic analysis. An older or unavailable native library continues to use the managed compatibility evaluator.
+
+**Acceptance gate:** Windows x64 native tests, C# compilation, and both Windows publish checks must pass before merge.
+
 ### Stage 3 — move platform services one at a time
 
 Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.

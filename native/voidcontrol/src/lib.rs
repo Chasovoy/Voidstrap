@@ -322,6 +322,100 @@ pub unsafe extern "C" fn voidcontrol_analyze_settings(enabled: u16, output: *mut
     }
 }
 
+// Normalized numeric launcher settings. Parsing and defaults stay in the managed adapter
+// so the Rust evaluator receives the same values the previous C# rules consumed.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct NumericSettingsSnapshot {
+    pub processor_count: i32,
+    pub cpu_limit: i32,
+    pub cpu_limit_is_numeric: i32,
+    pub max_concurrent_downloads: i32,
+    pub max_download_segments: i32,
+    pub download_buffer_kb: i32,
+    pub custom_font_scale: f64,
+    pub frame_generation_mode_index: i32,
+    pub motion_blur_strength_index: i32,
+}
+
+fn analyze_numeric_settings(input: &NumericSettingsSnapshot) -> u32 {
+    const CPU_PINNED: u32 = 1 << 0;
+    const CPU_OVER: u32 = 1 << 1;
+    const DOWNLOADS_SLOW: u32 = 1 << 2;
+    const DOWNLOADS_HOT: u32 = 1 << 3;
+    const SEGMENTS_HOT: u32 = 1 << 4;
+    const BUFFER_TINY: u32 = 1 << 5;
+    const FONT_SCALE: u32 = 1 << 6;
+    const LATENCY_STACK: u32 = 1 << 7;
+
+    let mut findings = 0;
+
+    if input.cpu_limit_is_numeric != 0 {
+        if input.cpu_limit <= 1 && input.processor_count >= 4 {
+            findings |= CPU_PINNED;
+        } else if input.cpu_limit > input.processor_count {
+            findings |= CPU_OVER;
+        }
+    }
+
+    if input.max_concurrent_downloads > 0 && input.max_concurrent_downloads < 4 {
+        findings |= DOWNLOADS_SLOW;
+    } else if input.max_concurrent_downloads > 48 {
+        findings |= DOWNLOADS_HOT;
+    }
+
+    if input.max_download_segments > 32 {
+        findings |= SEGMENTS_HOT;
+    }
+
+    if input.download_buffer_kb > 0 && input.download_buffer_kb < 256 {
+        findings |= BUFFER_TINY;
+    }
+
+    // IEEE-754 comparisons intentionally preserve the original C# behavior:
+    // NaN matches neither branch, while positive/negative infinity are out of range.
+    if input.custom_font_scale < 0.75 || input.custom_font_scale > 1.8 {
+        findings |= FONT_SCALE;
+    }
+
+    if input.frame_generation_mode_index > 0 && input.motion_blur_strength_index > 0 {
+        findings |= LATENCY_STACK;
+    }
+
+    findings
+}
+
+/// Evaluates the deterministic numeric launcher-setting rules.
+/// The managed adapter performs parsing using the legacy invariant/current-culture
+/// rules and passes this fixed-layout snapshot across the C ABI.
+///
+/// # Safety
+/// input and output must be valid pointers to readable/writable values.
+#[no_mangle]
+pub unsafe extern "C" fn voidcontrol_analyze_numeric_settings(
+    input: *const NumericSettingsSnapshot,
+    output: *mut u32,
+) -> i32 {
+    if output.is_null() {
+        return STATUS_INVALID;
+    }
+    *output = 0;
+    if input.is_null() {
+        return STATUS_INVALID;
+    }
+
+    match catch_unwind(AssertUnwindSafe(|| analyze_numeric_settings(&*input))) {
+        Ok(findings) => {
+            *output = findings;
+            STATUS_OK
+        }
+        Err(_) => {
+            *output = 0;
+            STATUS_PANIC
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +671,153 @@ mod tests {
             STATUS_INVALID
         );
     }
+
+
+    fn default_numeric_snapshot() -> NumericSettingsSnapshot {
+        NumericSettingsSnapshot {
+            processor_count: 8,
+            cpu_limit: 0,
+            cpu_limit_is_numeric: 0,
+            max_concurrent_downloads: 20,
+            max_download_segments: 12,
+            download_buffer_kb: 2048,
+            custom_font_scale: 1.0,
+            frame_generation_mode_index: 0,
+            motion_blur_strength_index: 0,
+        }
+    }
+
+    #[test]
+    fn numeric_cpu_rules_preserve_affinity_thresholds() {
+        let mut input = default_numeric_snapshot();
+        input.cpu_limit_is_numeric = 1;
+
+        input.cpu_limit = 1;
+        input.processor_count = 4;
+        assert_eq!(analyze_numeric_settings(&input), 1 << 0);
+
+        input.processor_count = 3;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+
+        input.cpu_limit = 4;
+        input.processor_count = 3;
+        assert_eq!(analyze_numeric_settings(&input), 1 << 1);
+
+        input.cpu_limit = 3;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+
+        input.cpu_limit_is_numeric = 0;
+        input.cpu_limit = 64;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+    }
+
+    #[test]
+    fn numeric_download_rules_preserve_zero_and_threshold_boundaries() {
+        let mut input = default_numeric_snapshot();
+        for count in [-1, 0, 4, 20, 48] {
+            input.max_concurrent_downloads = count;
+            assert_eq!(analyze_numeric_settings(&input), 0);
+        }
+
+        for count in [1, 2, 3] {
+            input.max_concurrent_downloads = count;
+            assert_eq!(analyze_numeric_settings(&input), 1 << 2);
+        }
+
+        for count in [49, 64, i32::MAX] {
+            input.max_concurrent_downloads = count;
+            assert_eq!(analyze_numeric_settings(&input), 1 << 3);
+        }
+    }
+
+    #[test]
+    fn numeric_segment_and_buffer_rules_preserve_boundaries() {
+        let mut input = default_numeric_snapshot();
+        for count in [-1, 0, 12, 32] {
+            input.max_download_segments = count;
+            assert_eq!(analyze_numeric_settings(&input), 0);
+        }
+        input.max_download_segments = 33;
+        assert_eq!(analyze_numeric_settings(&input), 1 << 4);
+
+        input = default_numeric_snapshot();
+        for size in [-1, 0, 256, 2048] {
+            input.download_buffer_kb = size;
+            assert_eq!(analyze_numeric_settings(&input), 0);
+        }
+        for size in [1, 128, 255] {
+            input.download_buffer_kb = size;
+            assert_eq!(analyze_numeric_settings(&input), 1 << 5);
+        }
+    }
+
+    #[test]
+    fn numeric_font_scale_preserves_inclusive_range_and_ieee_values() {
+        let mut input = default_numeric_snapshot();
+        for scale in [0.75, 1.0, 1.8, f64::NAN] {
+            input.custom_font_scale = scale;
+            assert_eq!(analyze_numeric_settings(&input), 0);
+        }
+        for scale in [0.0, 0.749, 1.801, f64::INFINITY, f64::NEG_INFINITY] {
+            input.custom_font_scale = scale;
+            assert_eq!(analyze_numeric_settings(&input), 1 << 6);
+        }
+    }
+
+    #[test]
+    fn numeric_frame_generation_and_blur_rule_requires_both_enabled() {
+        let mut input = default_numeric_snapshot();
+        input.frame_generation_mode_index = 1;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+
+        input.motion_blur_strength_index = 1;
+        assert_eq!(analyze_numeric_settings(&input), 1 << 7);
+
+        input.frame_generation_mode_index = 0;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+
+        input.frame_generation_mode_index = -1;
+        input.motion_blur_strength_index = 2;
+        assert_eq!(analyze_numeric_settings(&input), 0);
+    }
+
+    #[test]
+    fn numeric_snapshot_has_the_expected_c_layout() {
+        assert_eq!(std::mem::size_of::<NumericSettingsSnapshot>(), 40);
+        assert_eq!(std::mem::align_of::<NumericSettingsSnapshot>(), 8);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, processor_count), 0);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, cpu_limit), 4);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, cpu_limit_is_numeric), 8);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, max_concurrent_downloads), 12);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, max_download_segments), 16);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, download_buffer_kb), 20);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, custom_font_scale), 24);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, frame_generation_mode_index), 32);
+        assert_eq!(std::mem::offset_of!(NumericSettingsSnapshot, motion_blur_strength_index), 36);
+    }
+
+    #[test]
+    fn numeric_settings_abi_initializes_output_and_rejects_null() {
+        let input = default_numeric_snapshot();
+        let mut output = u32::MAX;
+        assert_eq!(
+            unsafe { voidcontrol_analyze_numeric_settings(&input, &mut output) },
+            STATUS_OK
+        );
+        assert_eq!(output, 0);
+
+        output = u32::MAX;
+        assert_eq!(
+            unsafe { voidcontrol_analyze_numeric_settings(std::ptr::null(), &mut output) },
+            STATUS_INVALID
+        );
+        assert_eq!(output, 0);
+
+        assert_eq!(
+            unsafe { voidcontrol_analyze_numeric_settings(&input, std::ptr::null_mut()) },
+            STATUS_INVALID
+        );
+    }
+
 
 }
