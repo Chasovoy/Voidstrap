@@ -106,6 +106,26 @@ public static partial class LinuxSoberResources
 		}
 	}
 
+	private static void StopTimedOutProcess(Process process)
+	{
+		try
+		{
+			if (!process.HasExited)
+				process.Kill(entireProcessTree: true);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+		{
+		}
+
+		try
+		{
+			process.WaitForExit(1000);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+		{
+		}
+	}
+
 	private static bool RunHost(IReadOnlyList<string> arguments, out string output, int timeoutMilliseconds = CommandTimeoutMilliseconds)
 	{
 		output = "";
@@ -134,13 +154,7 @@ public static partial class LinuxSoberResources
 			Task<string> standardError = process.StandardError.ReadToEndAsync();
 			if (!process.WaitForExit(timeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				output = "the host command did not answer in time";
 				return false;
 			}
@@ -232,7 +246,14 @@ public static partial class LinuxSoberResources
 					foreach (string arg in args)
 						startInfo.ArgumentList.Add(arg);
 					using Process? process = Process.Start(startInfo);
-					if (process is not null && process.WaitForExit(1500) && process.ExitCode == 0)
+					if (process is null)
+						continue;
+					if (!process.WaitForExit(1500))
+					{
+						StopTimedOutProcess(process);
+						continue;
+					}
+					if (process.ExitCode == 0)
 						applied = true;
 				}
 				catch (Exception)
@@ -319,13 +340,7 @@ public static partial class LinuxSoberResources
 			_ = process.StandardOutput.ReadToEndAsync();
 			if (!process.WaitForExit(CommandTimeoutMilliseconds))
 			{
-				try
-				{
-					process.Kill();
-				}
-				catch (InvalidOperationException)
-				{
-				}
+				StopTimedOutProcess(process);
 				error = "systemctl did not answer in time";
 				return false;
 			}
