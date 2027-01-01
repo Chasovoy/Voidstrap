@@ -167,8 +167,6 @@ pub unsafe extern "C" fn voidcontrol_free(buffer: *mut u8, length: usize) {
     }
 }
 
-
-
 /// A normalized snapshot of the FastFlag inputs used by the Control Center rules.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -182,6 +180,7 @@ pub struct FlagSnapshot {
     pub flag_count: u32,
 }
 
+// Bit assignments are mirrored by ControlAdvisor when building localized findings.
 fn analyze_flags(snapshot: &FlagSnapshot) -> u32 {
     const GRAPHICS_API: u32 = 1 << 0;
     const GRAY_SKY: u32 = 1 << 1;
@@ -344,7 +343,6 @@ mod tests {
         assert_eq!(std::str::from_utf8(json).unwrap(), preset_json("quiet").unwrap());
         unsafe { voidcontrol_free(output, length) };
     }
-
 
     fn default_snapshot() -> FlagSnapshot {
         FlagSnapshot {
