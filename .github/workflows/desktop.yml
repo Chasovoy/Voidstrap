@@ -63,6 +63,7 @@ jobs:
             src/Voidstrap.App/obj/voidlog/x86_64-pc-windows-msvc/release
             src/Voidstrap.App/obj/voidstate/x86_64-pc-windows-msvc/release
             src/Voidstrap.App/obj/voidcontrol/x86_64-pc-windows-msvc/release
+            src/Voidstrap.App/obj/voidprocess/x86_64-pc-windows-msvc/release
           key: native-windows-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml') }}-${{ hashFiles('native/**/*.rs', 'native/**/*.hlsl', 'native/**/*.cpp', 'native/**/*.h') }}
           restore-keys: native-windows-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml') }}-
 
@@ -74,6 +75,11 @@ jobs:
       - name: Test native Control Center
         run: |
           cargo test --manifest-path native/voidcontrol/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir "$env:RUNNER_TEMP/native-tests/voidcontrol"
+          exit $LASTEXITCODE
+
+      - name: Test native Windows process memory APIs
+        run: |
+          cargo test --manifest-path native/voidprocess/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir "$env:RUNNER_TEMP/native-tests/voidprocess"
           exit $LASTEXITCODE
 
       - name: Build Windows launcher
