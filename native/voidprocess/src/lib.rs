@@ -109,6 +109,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn memory_priority_information_matches_the_windows_abi() {
+        assert_eq!(size_of::<ProcessMemoryPriorityInformation>(), 4);
+        assert_eq!(core::mem::align_of::<ProcessMemoryPriorityInformation>(), 4);
+    }
+
+    #[test]
     fn reports_the_expected_abi_version() {
         assert_eq!(voidprocess_version(), 1);
     }
