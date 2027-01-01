@@ -307,6 +307,12 @@ public static class ControlAdvisor
             ? nativeResult
             : AnalyzeSettingsManaged(settings);
 
+        uint numericResult = NativeControlNumericAnalyzer.Analyze(
+            settings,
+            cpus,
+            out NativeControlNumericSnapshot numericSnapshot
+        );
+
         if ((result & SettingFindingBypass) != 0)
         {
             findings.Add(
@@ -398,50 +404,45 @@ public static class ControlAdvisor
         }
 
         string cpu = Get(settings, "SelectedCpuPriority") ?? "Automatic";
-        if (
-            !cpu.Equals("Automatic", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(cpu.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(), out int pinned)
-        )
+        if ((numericResult & NativeControlNumericAnalyzer.FindingCpuPinned) != 0)
         {
-            if (pinned <= 1 && cpus >= 4)
-            {
-                findings.Add(
-                    Finding(
-                        "cpu-pinned",
-                        ControlLevel.Caution,
-                        "Performance",
-                        russian,
-                        "Roblox сидит на одном ядре",
-                        "Roblox is pinned to one core",
-                        "Сейчас выбрано «" + cpu + "» при " + cpus.ToString(CultureInfo.InvariantCulture) + " логических процессорах.",
-                        "The current choice is \"" + cpu + "\" on " + cpus.ToString(CultureInfo.InvariantCulture) + " logical processors.",
-                        "Верните Automatic, если игра не просила иначе.",
-                        "Put this back on Automatic unless a specific game needs the limit."
-                    )
-                );
-            }
-            else if (pinned > cpus)
-            {
-                findings.Add(
-                    Finding(
-                        "cpu-over",
-                        ControlLevel.Caution,
-                        "Performance",
-                        russian,
-                        "Лимит ядер больше, чем есть в системе",
-                        "The CPU limit is higher than this PC has",
-                        "Указано " + pinned.ToString(CultureInfo.InvariantCulture) + ", доступно " + cpus.ToString(CultureInfo.InvariantCulture) + ".",
-                        "The setting says " + pinned.ToString(CultureInfo.InvariantCulture) + ", but only " + cpus.ToString(CultureInfo.InvariantCulture) + " are online.",
-                        "Пресет balanced возвращает Automatic.",
-                        "The balanced preset restores Automatic."
-                    )
-                );
-            }
+            findings.Add(
+                Finding(
+                    "cpu-pinned",
+                    ControlLevel.Caution,
+                    "Performance",
+                    russian,
+                    "Roblox сидит на одном ядре",
+                    "Roblox is pinned to one core",
+                    "Сейчас выбрано «" + cpu + "» при " + cpus.ToString(CultureInfo.InvariantCulture) + " логических процессорах.",
+                    "The current choice is \"" + cpu + "\" on " + cpus.ToString(CultureInfo.InvariantCulture) + " logical processors.",
+                    "Верните Automatic, если игра не просила иначе.",
+                    "Put this back on Automatic unless a specific game needs the limit."
+                )
+            );
+        }
+        else if ((numericResult & NativeControlNumericAnalyzer.FindingCpuOver) != 0)
+        {
+            int pinned = numericSnapshot.CpuLimit;
+            findings.Add(
+                Finding(
+                    "cpu-over",
+                    ControlLevel.Caution,
+                    "Performance",
+                    russian,
+                    "Лимит ядер больше, чем есть в системе",
+                    "The CPU limit is higher than this PC has",
+                    "Указано " + pinned.ToString(CultureInfo.InvariantCulture) + ", доступно " + cpus.ToString(CultureInfo.InvariantCulture) + ".",
+                    "The setting says " + pinned.ToString(CultureInfo.InvariantCulture) + ", but only " + cpus.ToString(CultureInfo.InvariantCulture) + " are online.",
+                    "Пресет balanced возвращает Automatic.",
+                    "The balanced preset restores Automatic."
+                )
+            );
         }
 
-        int downloads = Int(Get(settings, "MaxConcurrentDownloads"), 20);
-        if (downloads is > 0 and < 4)
+        if ((numericResult & NativeControlNumericAnalyzer.FindingDownloadsSlow) != 0)
         {
+            int downloads = numericSnapshot.MaxConcurrentDownloads;
             findings.Add(
                 Finding(
                     "downloads-slow",
@@ -457,8 +458,9 @@ public static class ControlAdvisor
                 )
             );
         }
-        else if (downloads > 48)
+        else if ((numericResult & NativeControlNumericAnalyzer.FindingDownloadsHot) != 0)
         {
+            int downloads = numericSnapshot.MaxConcurrentDownloads;
             findings.Add(
                 Finding(
                     "downloads-hot",
@@ -475,9 +477,9 @@ public static class ControlAdvisor
             );
         }
 
-        int segments = Int(Get(settings, "MaxDownloadSegments"), 12);
-        if (segments > 32)
+        if ((numericResult & NativeControlNumericAnalyzer.FindingSegmentsHot) != 0)
         {
+            int segments = numericSnapshot.MaxDownloadSegments;
             findings.Add(
                 Finding(
                     "segments-hot",
@@ -494,9 +496,9 @@ public static class ControlAdvisor
             );
         }
 
-        int buffer = Int(Get(settings, "DownloadBufferKb"), 2048);
-        if (buffer is > 0 and < 256)
+        if ((numericResult & NativeControlNumericAnalyzer.FindingBufferTiny) != 0)
         {
+            int buffer = numericSnapshot.DownloadBufferKb;
             findings.Add(
                 Finding(
                     "buffer-tiny",
@@ -567,9 +569,10 @@ public static class ControlAdvisor
             );
         }
 
-        double font = Double(Get(settings, "CustomFontScale"), 1);
-        if (font < 0.75 || font > 1.8)
+        if ((numericResult & NativeControlNumericAnalyzer.FindingFontScale) != 0)
         {
+            double font = numericSnapshot.CustomFontScale;
+            string fontText = font.ToString("0.##", CultureInfo.InvariantCulture);
             findings.Add(
                 Finding(
                     "font-scale",
@@ -578,17 +581,15 @@ public static class ControlAdvisor
                     russian,
                     "Масштаб шрифта клиента необычный",
                     "The client font scale is extreme",
-                    "Сейчас " + font.ToString("0.##", CultureInfo.InvariantCulture) + ". Интерфейс Roblox может обрезаться.",
-                    "It is " + font.ToString("0.##", CultureInfo.InvariantCulture) + ". Roblox UI can clip.",
+                    "Сейчас " + fontText + ". Интерфейс Roblox может обрезаться.",
+                    "It is " + fontText + ". Roblox UI can clip.",
                     "Верните значение около 1.0.",
                     "Put it back near 1.0."
                 )
             );
         }
 
-        int frameGen = Int(Get(settings, "FrameGenModeIndex"), 0);
-        int blur = Int(Get(settings, "MotionBlurStrengthIndex"), 0);
-        if (frameGen > 0 && blur > 0)
+        if ((numericResult & NativeControlNumericAnalyzer.FindingLatencyStack) != 0)
         {
             findings.Add(
                 Finding(
