@@ -2,7 +2,9 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** phased migration underway. The first Control Center preset slice is merged into `main`; the second FastFlag-rule slice is under validation on a separate branch and is not yet included in a release.
+**Status:** the first three Control Center Rust slices (preset catalog, FastFlag diagnostics, and boolean launcher-setting diagnostics) are merged into `main`. Further migration is Windows x64-first; non-Windows ports, adaptations, validation, and packaging are paused.
+
+> **Current development scope (2027-01-01): Windows x64 only.** New feature work, Rust migration, builds, tests, and release validation target Windows x64. Linux, macOS, and Android adaptations, ports, platform-specific CI, and release packaging are paused. Existing source code and build scripts for those systems are retained as frozen legacy material; they are not being expanded or treated as verified targets. Do not add new non-Windows adapters or matrix jobs until the project scope is explicitly reopened.
 
 ## Executive conclusion
 
@@ -10,7 +12,7 @@ A gradual transition to Rust is technically realistic. The repository already co
 
 However, the main desktop application is still a large .NET codebase. Its Windows UI uses WPF and Windows Forms; the cross-platform desktop build relies on the LibreWPF SDK and platform-specific .NET projects. The fork-specific Control Center, settings services, CLI, bootstrapper, integrations, and much of the inherited launcher logic remain in C#.
 
-The sensible path is **Rust core first, Rust platform services next, and a Rust UI only after a working prototype**. Keep the existing desktop UI and its user data working while each subsystem is replaced behind a stable boundary. Rewriting everything at once would create a second launcher before the first one has a reliable migration path.
+The sensible path is **Rust core first, Windows platform services next, and a Rust UI only after a working prototype**. Keep the existing Windows desktop UI and its user data working while each subsystem is replaced behind a stable boundary. Other platform implementations remain frozen, not removed. Rewriting everything at once would create a second launcher before the first one has a reliable migration path.
 
 Rust is not automatically a performance upgrade for every launcher operation. Most launcher work is file, network, operating-system, and UI orchestration. The strongest reasons to move are a coherent native architecture, stronger memory-safety guarantees in newly written code, fewer managed-runtime dependencies in the eventual application, and one language for the core and platform layers.
 
@@ -48,7 +50,7 @@ A future layout could look like this:
 
 - \`crates/voidstrap-core\`: settings model, schema/version migration, presets, diagnostics, validation, and other platform-independent domain logic.
 - \`crates/voidstrap-platform\`: common platform contracts and capability reporting.
-- \`crates/voidstrap-platform-windows\`, \`...-linux\`, \`...-macos\`: operating-system-specific operations, with explicit support boundaries.
+- \`crates/voidstrap-platform-windows\`: Windows-specific operations for the current phase. Linux and macOS platform crates are future options only and are outside the active scope.
 - \`crates/voidstrap-cli\`: command-line commands that reuse the same core services as the GUI.
 - \`crates/voidstrap-app\`: application lifecycle, update orchestration, IPC, and window management.
 - \`crates/voidstrap-ui\`: the selected Rust UI framework and UI state.
@@ -108,13 +110,13 @@ The first merged slice added a small `native/voidcontrol` Rust library with:
 - one Rust-owned source of preset values;
 - Rust tests that compare all six output maps with the existing C# catalog and exercise the buffer ownership contract.
 
-The desktop integration uses a small C# `LibraryImport` adapter. It validates the returned buffer size and JSON shape, releases native memory in `finally`, and falls back to the existing C# preset table when the library is unavailable. Windows builds use the existing `native/crate.proj` mechanism; Linux and macOS builds use a dedicated Cargo packaging script. The desktop validation workflow runs the Rust unit tests on Windows and Linux.
+The desktop integration uses a small C# `LibraryImport` adapter. It validates the returned buffer size and JSON shape, releases native memory in `finally`, and falls back to the existing C# preset table when the library is unavailable. The active build path uses the Windows `native/crate.proj` mechanism. Non-Windows native packaging scripts are retained but paused.
 
 **Scope limits:** the diagnostic engine, Safe Fixes, preset preview/application, settings persistence, and UI remain in C# in this first slice. The Rust library only supplies the immutable preset catalog. FreeBSD and unsupported build targets continue using the managed fallback. This is intentionally a pilot, not a claim that the Control Center or desktop application has already been rewritten.
 
 **Acceptance gate — passed:** all six Rust outputs match the previous C# maps in exact-output tests; ABI invalid-input and buffer-release tests pass; Windows, Linux, and macOS desktop/package validation succeeded. The optional `macos_overlay_gui` job was skipped by its workflow condition. Missing-library fallback remains in place.
 
-### Second vertical-slice pilot — FastFlag rule evaluation (in progress)
+### Second vertical-slice pilot — FastFlag rule evaluation (merged into main)
 
 The second slice moves only the deterministic FastFlag checks from the Control Center advisor into the existing `native/voidcontrol` library. The Rust function accepts a small blittable snapshot containing the three graphics API switches, gray-sky switch, texture override state/level, and total flag count. It returns a bit mask for the five existing findings.
 
@@ -122,21 +124,17 @@ The managed layer remains responsible for case-insensitive FastFlag lookup, stri
 
 Rust unit tests cover each rule and the 80/81 and 250/251 boundaries. The native ABI uses fixed-layout integer fields and has no heap allocation or third-party parsing dependency.
 
-**Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remain managed. This slice is separate from the first preset-catalog migration and must pass Windows/Linux native tests plus the full desktop validation before merge.
+**Scope limits:** settings analysis, Safe Fixes, report scoring and formatting, and UI remained managed in this slice. **Acceptance gate — passed:** PR #28 was merged after its native Rust tests and the then-current desktop/package CI matrix passed. Future validation is Windows x64 only.
 
-### Third vertical-slice pilot — boolean launcher-setting rules (in progress)
+### Third vertical-slice pilot — boolean launcher-setting rules (merged into main)
 
 The third slice moves eleven deterministic boolean settings checks into `native/voidcontrol`: launcher bypass, disabled FastFlag manager, disabled update checks, disabled crash reporting, software rendering, color simulation, analytics, log export, custom Roblox channel, forced reinstall, and both notification channels disabled.
 
-The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks are intentionally not included in this slice.
+The C# adapter preserves the existing default values and string parsing before passing a compact bit field to Rust. Rust returns a finding mask; localized text and report construction remain managed. Numeric settings, CPU affinity, download thresholds, and combined frame-generation/blur checks remain for the next slice. **Acceptance gate — passed:** PR #29 was merged after Windows, Linux, macOS, and package validation completed successfully. Only Windows x64 will be used for future validation.
 
 ### Stage 3 — move platform services one at a time
 
-Move OS-specific operations behind the existing platform abstraction boundaries. Candidate areas include process inspection, CPU affinity, process priority, file-system cleanup, registry/power/game-mode operations on Windows, and resource controls on Linux.
-
-Do not pretend that all platforms expose the same capabilities. Each Rust platform implementation should return an explicit capability/result and a useful unsupported reason. Preserve restore/rollback behavior for settings that change machine-wide state.
-
-Windows should be the first reference platform because the current published release is Windows x64. Linux and macOS ports should follow with their own targeted tests; they should not be inferred from a successful Windows build.
+Move Windows-specific operations behind the Windows platform boundary. The first candidates are process inspection, CPU affinity, process priority, file-system cleanup, registry and power/game-mode operations, and safe rollback for machine-level changes. Do not extend or refactor Linux, macOS, or Android adapters in this phase. Keep their source code frozen and do not infer their compatibility from Windows tests.
 
 ### Stage 4 — move application orchestration and CLI
 
@@ -152,7 +150,7 @@ Shortlist:
 
 | Option | Fit for this project | Main trade-off |
 | --- | --- | --- |
-| **Slint** | Strong first candidate for a declarative, native Rust UI across Windows, macOS, and Linux. Its \`.slint\` UI language is distinct from Rust source. | Rebuild the existing WPF/XAML controls and validate windowing, accessibility, localization, tray, overlays, and complex settings screens. Review the exact license for the version and distribution model selected. |
+| **Slint** | Strong first candidate for a declarative, native Rust UI on Windows. Its \`.slint\` UI language is distinct from Rust source. | Rebuild the existing WPF/XAML controls and validate windowing, accessibility, localization, tray, overlays, and complex settings screens. Review the exact license for the version and distribution model selected. |
 | **iced** | A Rust-first, cross-platform GUI library with a typed, message-driven model. | Build a representative prototype to validate complex desktop widgets, native integrations, and the level of visual customization required. |
 | **Tauri** | Useful if a web UI is acceptable and Rust owns the system/backend logic. | The UI is HTML/CSS/JavaScript or TypeScript rendered in a WebView, so this is not an all-Rust UI. |
 
@@ -160,7 +158,7 @@ References: [Slint](https://github.com/slint-ui/slint) and its [desktop support]
 
 Build a small proof of concept before choosing: main window, navigation, settings editor, data-bound diagnostics, modal confirmation, system tray, notifications, and one platform-specific operation. Compare startup time, memory, accessibility, localization, packaging, theme fidelity, and developer effort. Do not choose a UI framework based only on a demo screenshot.
 
-**Gate:** the prototype can reproduce a representative slice of the existing UI on Windows and at least one other desktop platform without blocking access to required OS APIs.
+**Gate:** the prototype can reproduce a representative slice of the existing UI on Windows x64, including navigation, settings, diagnostics, dialogs, tray/overlay behavior, localization, and the required Windows APIs.
 
 ### Stage 6 — replace the .NET shell and retire compatibility code
 
@@ -168,7 +166,7 @@ Only after feature parity is established:
 
 - switch the normal release entry point to the Rust application;
 - provide a migration path for existing settings and cached data;
-- package and test the Rust application on every platform that is advertised as supported;
+- package and test the Rust application on Windows x64. Non-Windows builds and validation remain paused until the scope is explicitly reopened;
 - remove .NET projects and interop only when no shipped feature depends on them;
 - keep the previous build available as a rollback option during the transition.
 
@@ -180,7 +178,7 @@ Do not remove the managed implementation while the Rust implementation is still 
 2. **One source of truth per feature.** Once a Rust implementation is accepted, remove or thin the old C# implementation rather than letting both evolve.
 3. **No user-data breakage.** Settings, profiles, accounts, mods, cache, protocol registrations, and update behavior need explicit compatibility tests.
 4. **No unsafe FFI shortcuts.** Define ownership, lifetime, cancellation, thread-safety, and error semantics at every boundary.
-5. **No assumed platform parity.** Windows, Linux, and macOS need explicit capability checks and their own tests.
+5. **Windows-only active target.** Windows x64 is the only active and verified target in this phase. Existing Linux, macOS, and Android code is frozen, not validated, and not to be extended.
 6. **Keep upstream attribution and license obligations.** Porting code does not erase the licenses or notices of inherited code and third-party libraries.
 7. **Do not make Stable depend on the rewrite.** The current Windows release can be stabilized separately. Rust migration should be a controlled development track with its own milestones.
 
@@ -188,10 +186,10 @@ Do not remove the managed implementation while the Rust implementation is still 
 
 Proceed with a **hybrid-to-Rust migration**, with a clear end goal of a Rust desktop application:
 
-1. First harden and document the existing Rust FFI libraries.
+1. Harden and document the existing Rust FFI libraries using Windows x64 as the active build and test target.
 2. Make new fork-specific core features Rust-first where the module is self-contained.
 3. Move shared settings/diagnostic/CLI logic behind Rust service boundaries.
-4. Move operating-system services one platform and capability at a time.
+4. Move Windows operating-system services and capabilities first. Defer Linux, macOS, and Android work until the Windows application and Rust migration milestones are stable.
 5. Prototype Slint and iced against the real Control Center requirements; choose only after the prototype.
 6. Replace the WPF/LibreWPF UI and .NET app host as the final major migration, not the first.
 
