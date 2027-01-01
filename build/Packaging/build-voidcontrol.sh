@@ -89,7 +89,19 @@ if [ "$BUILD_STATUS" -ne 0 ]; then
   exit 0
 fi
 
-mkdir -p "$(dirname "$OUTPUT")"
-cp "$TARGET_DIR/$TRIPLE/release/$FILE" "$OUTPUT"
-chmod 644 "$OUTPUT"
+mkdir -p "$(dirname "$OUTPUT")" || {
+  echo "voidcontrol: could not create the output directory; using the managed preset catalog"
+  rm -f "$OUTPUT"
+  exit 0
+}
+if ! cp "$TARGET_DIR/$TRIPLE/release/$FILE" "$OUTPUT"; then
+  echo "voidcontrol: could not copy the native library; using the managed preset catalog"
+  rm -f "$OUTPUT"
+  exit 0
+fi
+if ! chmod 644 "$OUTPUT"; then
+  echo "voidcontrol: could not set native library permissions; using the managed preset catalog"
+  rm -f "$OUTPUT"
+  exit 0
+fi
 echo "voidcontrol: built $FILE for $RID"
