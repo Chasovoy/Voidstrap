@@ -268,6 +268,34 @@ public static class ControlAdvisor
         return text.ToString();
     }
 
+    private const uint SettingFindingBypass = 1 << 0;
+    private const uint SettingFindingFlagsDisabled = 1 << 1;
+    private const uint SettingFindingUpdatesOff = 1 << 2;
+    private const uint SettingFindingCrashOff = 1 << 3;
+    private const uint SettingFindingSoftwareUi = 1 << 4;
+    private const uint SettingFindingColorSimulation = 1 << 5;
+    private const uint SettingFindingAnalytics = 1 << 6;
+    private const uint SettingFindingLogsOff = 1 << 7;
+    private const uint SettingFindingChannel = 1 << 8;
+    private const uint SettingFindingReinstall = 1 << 9;
+    private const uint SettingFindingSilent = 1 << 10;
+    private static uint AnalyzeSettingsManaged(IReadOnlyDictionary<string, string?> settings)
+    {
+        uint result = 0;
+        if (Bool(Get(settings, "LaunchWithoutVoidstrap"), false)) result |= SettingFindingBypass;
+        if (!Bool(Get(settings, "UseFastFlagManager"), true)) result |= SettingFindingFlagsDisabled;
+        if (!Bool(Get(settings, "CheckForUpdates"), true)) result |= SettingFindingUpdatesOff;
+        if (Bool(Get(settings, "DisableCrash"), false)) result |= SettingFindingCrashOff;
+        if (Bool(Get(settings, "WPFSoftwareRender"), false)) result |= SettingFindingSoftwareUi;
+        if (Bool(Get(settings, "ColorBlindnessSimulate"), false)) result |= SettingFindingColorSimulation;
+        if (Bool(Get(settings, "EnableAnalytics"), true)) result |= SettingFindingAnalytics;
+        if (!Bool(Get(settings, "ShouldExportLogs"), true)) result |= SettingFindingLogsOff;
+        if (Bool(Get(settings, "IsChannelEnabled"), false)) result |= SettingFindingChannel;
+        if (Bool(Get(settings, "ForceRobloxReinstall"), false)) result |= SettingFindingReinstall;
+        if (!Bool(Get(settings, "NotificationWindowShow"), true) && !Bool(Get(settings, "NotifyUpdates"), true)) result |= SettingFindingSilent;
+        return result;
+    }
+
     private static void CollectSettingFindings(
         IReadOnlyDictionary<string, string?> settings,
         int cpus,
@@ -275,7 +303,11 @@ public static class ControlAdvisor
         List<ControlFinding> findings
     )
     {
-        if (Bool(Get(settings, "LaunchWithoutVoidstrap"), false))
+        uint result = NativeControlSettingAnalyzer.TryAnalyze(settings, out uint nativeResult)
+            ? nativeResult
+            : AnalyzeSettingsManaged(settings);
+
+        if ((result & SettingFindingBypass) != 0)
         {
             findings.Add(
                 Finding(
@@ -293,7 +325,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (!Bool(Get(settings, "UseFastFlagManager"), true))
+        if ((result & SettingFindingFlagsDisabled) != 0)
         {
             findings.Add(
                 Finding(
@@ -311,7 +343,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (!Bool(Get(settings, "CheckForUpdates"), true))
+        if ((result & SettingFindingUpdatesOff) != 0)
         {
             findings.Add(
                 Finding(
@@ -481,7 +513,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "DisableCrash"), false))
+        if ((result & SettingFindingCrashOff) != 0)
         {
             findings.Add(
                 Finding(
@@ -499,7 +531,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "WPFSoftwareRender"), false))
+        if ((result & SettingFindingSoftwareUi) != 0)
         {
             findings.Add(
                 Finding(
@@ -517,7 +549,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "ColorBlindnessSimulate"), false))
+        if ((result & SettingFindingColorSimulation) != 0)
         {
             findings.Add(
                 Finding(
@@ -592,7 +624,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "EnableAnalytics"), true))
+        if ((result & SettingFindingAnalytics) != 0)
         {
             findings.Add(
                 Finding(
@@ -610,7 +642,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (!Bool(Get(settings, "ShouldExportLogs"), true))
+        if ((result & SettingFindingLogsOff) != 0)
         {
             findings.Add(
                 Finding(
@@ -628,7 +660,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "IsChannelEnabled"), false))
+        if ((result & SettingFindingChannel) != 0)
         {
             findings.Add(
                 Finding(
@@ -646,7 +678,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (Bool(Get(settings, "ForceRobloxReinstall"), false))
+        if ((result & SettingFindingReinstall) != 0)
         {
             findings.Add(
                 Finding(
@@ -664,10 +696,7 @@ public static class ControlAdvisor
             );
         }
 
-        if (
-            !Bool(Get(settings, "NotificationWindowShow"), true)
-            && !Bool(Get(settings, "NotifyUpdates"), true)
-        )
+        if ((result & SettingFindingSilent) != 0)
         {
             findings.Add(
                 Finding(
