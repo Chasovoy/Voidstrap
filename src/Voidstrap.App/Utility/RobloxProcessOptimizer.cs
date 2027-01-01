@@ -503,7 +503,14 @@ internal sealed partial class RobloxProcessOptimizer : IDisposable
         if (!originalPriority.HasValue && OriginalLaunchPriorities.TryGetValue(_processId, out ProcessPriorityClass launchPriority))
             originalPriority = launchPriority;
 
-        if (currentSettings.TasxOptimization || !ShouldRun(currentSettings))
+        if (currentSettings.TasxOptimization)
+        {
+            // If no original value was captured, leave the process untouched so TASX can
+            // capture its real baseline instead of guessing that Normal was the original.
+            if (originalPriority.HasValue)
+                TryApplyPriority(process, originalPriority.Value);
+        }
+        else if (!ShouldRun(currentSettings))
         {
             TryApplyPriority(process, originalPriority ?? ProcessPriorityClass.Normal);
         }
