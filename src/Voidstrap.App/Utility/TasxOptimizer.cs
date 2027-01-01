@@ -205,19 +205,26 @@ internal sealed partial class TasxOptimizer : IDisposable
     private void Track(Process process)
     {
         Instance instance = new Instance(process);
-        try
+        if (RobloxProcessOptimizer.TryGetLaunchOriginalPriority(process.Id, out ProcessPriorityClass launchPriority))
         {
-            process.Refresh();
-            instance.OriginalPriority = process.PriorityClass;
+            instance.OriginalPriority = launchPriority;
         }
-        catch (Exception ex)
+        else
         {
-            // Without the original priority, do not change this process: it could not be restored safely.
-            instance.Hardened = true;
-            App.Logger.WriteLine(
-                LogIdent,
-                "Could not capture the original priority of process " + process.Id + "; process tuning was skipped: " + ex.Message
-            );
+            try
+            {
+                process.Refresh();
+                instance.OriginalPriority = process.PriorityClass;
+            }
+            catch (Exception ex)
+            {
+                // Without the original priority, do not change this process: it could not be restored safely.
+                instance.Hardened = true;
+                App.Logger.WriteLine(
+                    LogIdent,
+                    "Could not capture the original priority of process " + process.Id + "; process tuning was skipped: " + ex.Message
+                );
+            }
         }
 
         if (!instance.Hardened)
