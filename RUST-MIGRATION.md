@@ -2,7 +2,7 @@
 
 **Project:** [Chasovoy/Voidstrap](https://github.com/Chasovoy/Voidstrap)  
 **Baseline:** \`main\` at \`749d043ee34cbf1ca3fe2a02a39019a81e745415\` (the \`extended-3\` release commit)  
-**Status:** phased migration underway. The first Control Center preset pilot is being developed on a separate branch; it is not yet merged or included in a release.
+**Status:** phased migration underway. The first Control Center preset slice is merged into `main`; the second FastFlag-rule slice is under validation on a separate branch and is not yet included in a release.
 
 ## Executive conclusion
 
@@ -96,11 +96,11 @@ Start with logic that has few operating-system dependencies and can be tested us
 
 Keep the current C# UI temporarily. It should call a Rust service rather than contain a second implementation of the same rules. Avoid maintaining duplicate C# and Rust rule engines after a migration slice has passed its parity tests.
 
-### Initial vertical-slice pilot — Control Center presets (in progress)
+### Initial vertical-slice pilot — Control Center presets (merged into main)
 
 The first migration slice is the six built-in Control Center preset definitions: Balanced, Competitive, Cinematic, Laptop, Quiet, and Repair. This logic is deterministic, has no operating-system side effects, and has an existing managed implementation that can act as a parity reference.
 
-The pilot adds a small `native/voidcontrol` Rust library with:
+The first merged slice added a small `native/voidcontrol` Rust library with:
 
 - a versioned C ABI (`voidcontrol_version`, `voidcontrol_get_preset`, `voidcontrol_free`);
 - stable UTF-8 input and JSON output;
@@ -112,7 +112,7 @@ The desktop integration uses a small C# `LibraryImport` adapter. It validates th
 
 **Scope limits:** the diagnostic engine, Safe Fixes, preset preview/application, settings persistence, and UI remain in C# in this first slice. The Rust library only supplies the immutable preset catalog. FreeBSD and unsupported build targets continue using the managed fallback. This is intentionally a pilot, not a claim that the Control Center or desktop application has already been rewritten.
 
-**Acceptance gate:** all six Rust outputs must match the current C# maps exactly; ABI invalid-input and buffer-release tests must pass; Windows, Linux, and macOS build integration must not break; and a missing native library must leave the existing managed path functional.
+**Acceptance gate — passed:** all six Rust outputs match the previous C# maps in exact-output tests; ABI invalid-input and buffer-release tests pass; Windows, Linux, and macOS desktop/package validation succeeded. The optional `macos_overlay_gui` job was skipped by its workflow condition. Missing-library fallback remains in place.
 
 ### Second vertical-slice pilot — FastFlag rule evaluation (in progress)
 
