@@ -156,6 +156,12 @@ public static class ControlAdvisor
             throw new ArgumentException("Unknown preset '" + id + "'.", nameof(id));
         }
 
+        if (NativeControlPresets.TryGetPreset(id, out IReadOnlyDictionary<string, string> nativeValues))
+        {
+            return nativeValues;
+        }
+
+        // Compatibility fallback for platforms or builds without voidcontrol.
         string name = id.Trim().ToLowerInvariant();
         Dictionary<string, string> values = new(StringComparer.Ordinal);
         switch (name)
