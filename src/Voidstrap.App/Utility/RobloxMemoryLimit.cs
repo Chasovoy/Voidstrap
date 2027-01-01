@@ -250,7 +250,7 @@ internal static partial class RobloxMemoryLimit
             }
             App.Logger.WriteLine(
                 "RobloxMemoryLimit",
-                "Roblox working-set maximum set to " + Format(Clamp(appliedMb)) + ". This limits resident memory, not total committed memory; lower values can increase page faults and cause stutter"
+                "Roblox working-set maximum set to " + Format(Clamp(mb)) + ". This limits resident memory, not total committed memory; lower values can increase page faults and cause stutter"
             );
             return true;
         }
