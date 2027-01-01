@@ -488,6 +488,9 @@ pub unsafe extern "C" fn voidcontrol_analyze_safe_fixes(
     if output.is_null() || output_capacity < SAFE_FIX_OUTPUT_BYTES {
         return STATUS_INVALID;
     }
+    let output_slice = std::slice::from_raw_parts_mut(output, SAFE_FIX_OUTPUT_BYTES);
+    output_slice.fill(0);
+
     if finding_count > MAX_SAFE_FIX_INPUTS {
         return STATUS_INVALID;
     }
@@ -501,9 +504,7 @@ pub unsafe extern "C" fn voidcontrol_analyze_safe_fixes(
         } else {
             std::slice::from_raw_parts(finding_ids, finding_count)
         };
-        let output = std::slice::from_raw_parts_mut(output, SAFE_FIX_OUTPUT_BYTES);
-        output[..SAFE_FIX_OUTPUT_BYTES].fill(0);
-        analyze_safe_fixes(input, &mut output[..SAFE_FIX_OUTPUT_BYTES])
+        analyze_safe_fixes(input, output_slice)
     }));
 
     match result {
@@ -1006,6 +1007,7 @@ mod tests {
             STATUS_INVALID
         );
         assert_eq!(count, 0);
+        assert_eq!(output, [0; SAFE_FIX_OUTPUT_BYTES]);
 
         let input = [1u8];
         assert_eq!(
